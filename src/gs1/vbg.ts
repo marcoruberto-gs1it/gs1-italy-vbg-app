@@ -7,7 +7,15 @@
 import { lang, locale, t } from '../i18n'
 const BASE = import.meta.env.VITE_VBG_BASE ?? '/api/vbg'
 
-export type VbgLink = { label: string; title: string; href: string }
+export type VbgLink = {
+  label: string
+  title: string
+  href: string
+  /** Tipi di link GS1 (link type del vocabolario GS1, es. gs1:pip) che puntano a questo indirizzo. */
+  types: string[]
+  /** Lingua della pagina (it, en…) quando il titolare la indica. */
+  lang?: string
+}
 
 export type Licensee = {
   name: string
@@ -183,19 +191,41 @@ function mapLicensee(licence?: RawLicence): Licensee | undefined {
   }
 }
 
-/** Un link per tipo, nella lingua più adatta all'utente italiano. */
+/** Prima la pagina del prodotto e il link predefinito, poi gli altri nell'ordine del titolare. */
+const LINK_ORDER = ['pip', 'defaultLink']
+
+/**
+ * Un link per tipo, nella lingua più adatta all'utente. Il tipo è la chiave del linkset (es.
+ * https://gs1.org/voc/pip): si mostra nella forma breve gs1:pip. Più tipi sullo stesso indirizzo
+ * (spesso gs1:pip e gs1:defaultLink) diventano un solo link con tutti i tipi.
+ */
 function mapLinks(linkset?: RawRecord['linkset']): VbgLink[] {
   const context = linkset?.[0]
   if (!context) return []
   const links: VbgLink[] = []
-  for (const [type, targets] of Object.entries(context)) {
+  const rank = (short: string) => (LINK_ORDER.includes(short) ? LINK_ORDER.indexOf(short) : LINK_ORDER.length)
+  const entries = Object.entries(context)
+    .map(([type, targets]) => ({ type, targets, short: (type.split('/').pop() ?? type).replace(/^gs1:/, '') }))
+    .sort((a, b) => rank(a.short) - rank(b.short))
+  for (const { type, targets, short } of entries) {
     if (!Array.isArray(targets) || !targets.length) continue
-    const short = type.split('/').pop() ?? type
+    const curie = /gs1\.org\/voc\/|^gs1:/.test(type) ? `gs1:${short}` : short
     const best =
       targets.find((x) => x.hreflang?.some((l) => preferred()[0].test(l)) || x.context?.includes(lang())) ??
       targets.find((x) => x.hreflang?.some((l) => preferred()[1].test(l))) ??
       targets[0]
-    links.push({ label: linkLabels[short] ? t(linkLabels[short]) : best.title, title: best.title, href: best.href })
+    const same = links.find((l) => l.href === best.href)
+    if (same) {
+      same.types.push(curie)
+      continue
+    }
+    links.push({
+      label: linkLabels[short] ? t(linkLabels[short]) : best.title,
+      title: best.title,
+      href: best.href,
+      types: [curie],
+      lang: best.hreflang?.[0]?.toLowerCase().split('-')[0],
+    })
   }
   return links.slice(0, 8)
 }

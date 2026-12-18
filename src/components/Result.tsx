@@ -10,9 +10,10 @@ import { Bars } from './Bars'
 import { groupDigits } from './digits'
 import { FormatIcon } from './Illustrations'
 import { aiIcon } from './aiIcons'
+import { linkIcon } from './linkIcons'
 import { codeType, fieldsByBarcode, formatKind, gs1Compliance, isLabel, missingNotices, titleOf, type Scan } from './scan'
 import { Symbol2D } from './symbol'
-import { t } from '../i18n'
+import { lang, t } from '../i18n'
 import { formatLabel } from '../lib/display'
 
 /** Segna un testo da tradurre senza tradurlo subito. */
@@ -325,12 +326,26 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
           <div className="vbg-reveal">
             <h2 className="section-label">{t('Link del produttore')}</h2>
             <ul className="result-card links">
-              {vbg.links.map((link) => (
+              {vbg.links.map((link, i) => (
                 <li key={link.href}>
-                  <a href={link.href} target="_blank" rel="noreferrer">
-                    <span>
+                  {/* Il primo è la pagina del prodotto (gs1:pip) o il link predefinito: icona piena. */}
+                  <a className={i === 0 ? 'is-primary' : undefined} href={link.href} target="_blank" rel="noreferrer">
+                    <span className="link-icon" aria-hidden="true">
+                      {createElement(linkIcon(link.types), { size: 20, strokeWidth: 1.9 })}
+                    </span>
+                    <span className="link-text">
                       <strong>{link.label}</strong>
-                      <small>{hostOf(link.href)}</small>
+                      <span className="link-meta">
+                        <span className="link-site">{hostOf(link.href)}</span>
+                        {link.lang && link.lang !== lang() && <span className="link-lang">{link.lang.toUpperCase()}</span>}
+                      </span>
+                      <span className="link-types">
+                        {link.types.map((type) => (
+                          <code key={type} className="link-type" title={t('Tipo di link GS1')}>
+                            {type}
+                          </code>
+                        ))}
+                      </span>
                     </span>
                     <ArrowUpRight size={18} />
                   </a>
