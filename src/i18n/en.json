@@ -384,5 +384,14 @@
   "Aggiungi un altro barcode dell’etichetta": "Add another barcode from the label",
   "1 barcode rilevato · tieni fermo il telefono": "1 barcode detected · hold the phone steady",
   "{n} barcode rilevati · tieni fermo il telefono": "{n} barcodes detected · hold the phone steady",
-  "Barcode già letto: inquadra un altro barcode dell’etichetta": "Barcode already read: point at another barcode on the label"
+  "Barcode già letto: inquadra un altro barcode dell’etichetta": "Barcode already read: point at another barcode on the label",
+  "Posteriore": "Rear",
+  "Ultra grandangolo": "Ultra wide",
+  "Teleobiettivo": "Telephoto",
+  "Posteriore automatica": "Rear (automatic lens)",
+  "Frontale": "Front",
+  "Cambia fotocamera": "Switch camera",
+  "Scegli la fotocamera": "Choose the camera",
+  "Zoom": "Zoom",
+  "Zoom {n}": "Zoom {n}"
 }

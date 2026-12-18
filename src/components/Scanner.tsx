@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { CameraOff, Flashlight, FlashlightOff, ImageUp, Keyboard, RotateCcw, X } from 'lucide-react'
+import { CameraOff, Check, Flashlight, FlashlightOff, ImageUp, Keyboard, RotateCcw, SwitchCamera, X } from 'lucide-react'
+import type { CameraInfo } from '../scanner/camera'
 import type { Hit, Quad } from '../scanner/types'
 import { useScanner, type CameraError } from '../scanner/useScanner'
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 
 /** Segna un testo da tradurre senza tradurlo subito. */
 const k = (s: string) => s
@@ -16,6 +17,35 @@ const cameraMessages: Record<CameraError, [string, string]> = {
   unsupported: [k('Browser non compatibile'), k('Aggiorna il browser o inserisci il codice a mano.')],
   unknown: [k('Fotocamera non avviata'), k('Riprova, oppure inserisci il codice a mano.')],
 }
+
+/** Nome di ogni obiettivo posteriore riconosciuto dal nome che gli dà il sistema (iPhone). */
+const lensNames: Record<CameraInfo['lens'], string> = {
+  main: k('Posteriore'),
+  ultra: k('Ultra grandangolo'),
+  tele: k('Teleobiettivo'),
+  multi: k('Posteriore automatica'),
+  unknown: k('Fotocamera'),
+}
+
+/** Fotocamere in un ordine leggibile (prima le posteriori) con un nome comprensibile, numerato se si ripete. */
+function namedCameras(list: CameraInfo[]) {
+  const facingOrder = { back: 0, unknown: 1, front: 2 }
+  const lensOrder = { main: 0, ultra: 1, tele: 2, multi: 3, unknown: 4 }
+  const sorted = [...list].sort((a, b) => facingOrder[a.facing] - facingOrder[b.facing] || lensOrder[a.lens] - lensOrder[b.lens])
+  const base = (c: CameraInfo) => (c.facing === 'front' ? t('Frontale') : c.facing === 'back' ? t(lensNames[c.lens]) : c.label || t('Fotocamera'))
+  const totals = new Map<string, number>()
+  sorted.forEach((c) => totals.set(base(c), (totals.get(base(c)) ?? 0) + 1))
+  const seen = new Map<string, number>()
+  return sorted.map((c) => {
+    const name = base(c)
+    const n = (seen.get(name) ?? 0) + 1
+    seen.set(name, n)
+    return { ...c, name: (totals.get(name) ?? 0) > 1 ? `${name} ${n}` : name }
+  })
+}
+
+/** Fattore di zoom come lo scrive l'app Fotocamera: 0,5× · 1× · 2×. */
+const zoomLabel = (value: number) => `${new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(value)}×`
 
 type Props = {
   paused: boolean
@@ -84,6 +114,28 @@ export function Scanner({ paused, onRead, onClose, onManual, onImage, onIssue, h
   )
 
   const camera = useScanner(videoRef, { enabled: true, active: !paused && !lock, onDetect, onCollect, skip })
+  const [cameraMenu, setCameraMenu] = useState(false)
+  const cameras = namedCameras(camera.cameras)
+  const live = camera.status === 'live'
+
+  // Con una sola fotocamera per lato (anteriore e posteriore) basta un tocco per passare all'altra; con più obiettivi si sceglie da un elenco.
+  const switchCamera = () => {
+    if (cameras.length === 2) {
+      const other = cameras.find((c) => c.deviceId !== camera.cameraId)
+      if (other) void camera.selectCamera(other.deviceId)
+    } else setCameraMenu((open) => !open)
+  }
+
+  useEffect(() => {
+    if (!cameraMenu) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setCameraMenu(false)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [cameraMenu])
+
+  // Zoom sull'immagine (dove la fotocamera non ne ha uno suo): si ingrandisce il video, il lettore legge la stessa area.
+  const crop = camera.zoom?.mode === 'crop' ? camera.zoom.value : 1
+  const videoStyle: CSSProperties | undefined = crop > 1 ? { transform: `scale(${camera.mirrored ? -crop : crop}, ${crop})` } : undefined
 
   // Quando si torna allo scanner dopo un esito, il mirino si riapre.
   const [wasPaused, setWasPaused] = useState(paused)
@@ -103,7 +155,7 @@ export function Scanner({ paused, onRead, onClose, onManual, onImage, onIssue, h
 
   return (
     <section className={`scanner ${camera.mirrored ? 'is-mirrored' : ''}`} aria-label={t('Scanner')}>
-      <video ref={videoRef} className="scanner-video" autoPlay muted playsInline />
+      <video ref={videoRef} className="scanner-video" style={videoStyle} autoPlay muted playsInline />
 
       {camera.status !== 'error' && (
         // Mentre si raccoglie un'etichetta il mirino si allarga a tutti i barcode rilevati, così nessuno resta in ombra.
@@ -140,7 +192,45 @@ export function Scanner({ paused, onRead, onClose, onManual, onImage, onIssue, h
           <X size={22} />
         </button>
         {hint && <p className="scanner-hint" role="status">{hint}</p>}
+        {live && cameras.length > 1 && (
+          <button
+            className={`glass scanner-switch ${cameraMenu ? 'is-on' : ''}`}
+            type="button"
+            onClick={switchCamera}
+            aria-label={t('Cambia fotocamera')}
+            aria-expanded={cameras.length > 2 ? cameraMenu : undefined}
+          >
+            <SwitchCamera size={21} />
+          </button>
+        )}
       </header>
+
+      {cameraMenu && live && (
+        <>
+          <div className="camera-menu-backdrop" onClick={() => setCameraMenu(false)} aria-hidden="true" />
+          <div className="camera-menu" role="dialog" aria-label={t('Scegli la fotocamera')}>
+            <p className="camera-menu-title">{t('Fotocamera')}</p>
+            {cameras.map((c) => {
+              const current = c.deviceId === camera.cameraId
+              return (
+                <button
+                  key={c.deviceId}
+                  type="button"
+                  className={current ? 'is-current' : ''}
+                  aria-current={current || undefined}
+                  onClick={() => {
+                    setCameraMenu(false)
+                    void camera.selectCamera(c.deviceId)
+                  }}
+                >
+                  <span>{c.name}</span>
+                  {current && <Check size={18} strokeWidth={2.4} />}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
 
       {camera.status === 'starting' && <div className="pill">{t('Avvio fotocamera…')}</div>}
 
@@ -157,6 +247,26 @@ export function Scanner({ paused, onRead, onClose, onManual, onImage, onIssue, h
               <Keyboard size={17} /> {t('Inserisci')}
             </button>
           </div>
+        </div>
+      )}
+
+      {live && camera.zoom && camera.zoom.presets.length > 1 && (
+        <div className="zoom-bar" role="group" aria-label={t('Zoom')}>
+          {camera.zoom.presets.map((value) => {
+            const active = camera.zoom?.value === value
+            return (
+              <button
+                key={value}
+                type="button"
+                className={active ? 'is-active' : ''}
+                aria-pressed={active}
+                aria-label={t('Zoom {n}', { n: zoomLabel(value) })}
+                onClick={() => void camera.setZoom(value)}
+              >
+                {zoomLabel(value)}
+              </button>
+            )
+          })}
         </div>
       )}
 

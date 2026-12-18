@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { createElement, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
@@ -9,6 +9,7 @@ import type { WebRiskResult } from '../gs1/webRisk'
 import { Bars } from './Bars'
 import { groupDigits } from './digits'
 import { FormatIcon } from './Illustrations'
+import { aiIcon } from './aiIcons'
 import { codeType, fieldsByBarcode, formatKind, gs1Compliance, isLabel, missingNotices, titleOf, type Scan } from './scan'
 import { Symbol2D } from './symbol'
 import { t } from '../i18n'
@@ -82,7 +83,8 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
           .from('.bars rect', { scaleY: 0, transformOrigin: '50% 100%', duration: 0.3, stagger: 0.012 }, '<0.1')
           .fromTo('.symbol2d', { clipPath: 'inset(0 0 100% 0)' }, { clipPath: 'inset(0 0 0% 0)', duration: 0.7, ease: 'power2.inOut' }, '<')
           .from('.gs1-status', { y: -10, opacity: 0, duration: 0.45 }, '<')
-          .from('.chips > *, .result-card', { y: 18, opacity: 0, duration: 0.45, stagger: 0.07 }, '-=0.3')
+          .from('.chips > *, .details .section-label, .result-card', { y: 18, opacity: 0, duration: 0.45, stagger: 0.07 }, '-=0.3')
+          .from('.details .field-icon', { scale: 0, duration: 0.35, stagger: 0.04, ease: 'back.out(3)' }, '<0.15')
       })
       return () => mm.revert()
     },
@@ -156,11 +158,6 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
     }
   }
 
-  const details: [string, string, string?][] = [
-    ...scan.fields.map((f) => [f.label, f.display, f.ai] as [string, string, string]),
-    ...(vbg?.updated ? [[t('Ultimo aggiornamento'), vbg.updated] as [string, string]] : []),
-  ]
-  const notes = Object.fromEntries(scan.fields.map((f) => [f.ai, f]))
   // Articolo letto da più barcode: tutti i dati letti, raggruppati per barcode.
   const byBarcode = fieldsByBarcode(scan)
 
@@ -238,7 +235,44 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
           </div>
         </div>
 
-        {/* Il link del QR Code va valutato prima di tutto: è quello che l'utente sta per aprire. */}
+        {/* I dati letti vengono subito dopo il codice, ognuno con l'icona del suo tipo di AI. */}
+        {byBarcode ? (
+          <div className="details">
+            <h2 className="section-label">{t('Dati letti da {n} barcode', { n: byBarcode.length })}</h2>
+            {byBarcode.map(({ barcode, fields }, i) => (
+              <section key={i} className="result-card fields barcode-group" aria-label={t('Barcode {i} · {format}', { i: i + 1, format: formatLabel(barcode.format) })}>
+                <header className="barcode-head">
+                  <span className="barcode-index" aria-hidden="true">{i + 1}</span>
+                  <span>
+                    <strong>{t('Barcode {i}', { i: i + 1 })}</strong>
+                    <small>{formatLabel(barcode.format)} · {fields.length === 1 ? t('1 dato') : t('{n} dati', { n: fields.length })}</small>
+                  </span>
+                </header>
+                <dl>
+                  {fields.map((f) => <Row key={f.ai} label={f.label} ai={f.ai} value={f.display} note={f.note} tone={f.tone} />)}
+                </dl>
+              </section>
+            ))}
+          </div>
+        ) : (
+          scan.fields.length > 0 && (
+            <div className="details">
+              <h2 className="section-label">{t('Dettagli')}</h2>
+              <dl className="result-card fields">
+                {scan.fields.map((f, i) => <Row key={`${f.ai}-${i}`} label={f.label} ai={f.ai} value={f.display} note={f.note} tone={f.tone} />)}
+              </dl>
+            </div>
+          )
+        )}
+
+        {/* Etichetta logistica: se un barcode non è stato letto, l'utente lo aggiunge (la domanda sui dati mancanti ha già il suo pulsante). */}
+        {isLabel(scan) && !(missing.length > 0 && !scan.assoc) && (
+          <button className="add-barcode" type="button" onClick={onCompanion}>
+            <ScanBarcode size={18} /> {t('Aggiungi un altro barcode dell’etichetta')}
+          </button>
+        )}
+
+        {/* Il link del QR Code va valutato prima di aprirlo: è quello che l'utente sta per aprire. */}
         {scan.url && <LinkCard url={scan.url} webRisk={scan.webRisk} raw={scan.raw.trim()} manual={scan.format === 'Manuale'} gs1={scan.kind === 'gs1'} vbg={scan.kind === 'gs1' ? (verifiable ? vbg : null) : null} safeUrl={scan.digitalLink} />}
 
         {notices.length > 0 && (
@@ -267,45 +301,6 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
         )}
 
         {verifiable && <VbgCard vbg={vbg} isProduct={primary?.ai === '01'} onRetry={onRetry} />}
-
-        {byBarcode && (
-          <div className="vbg-reveal">
-            <h2 className="section-label">{t('Dati letti da {n} barcode', { n: byBarcode.length })}</h2>
-            {byBarcode.map(({ barcode, fields }, i) => (
-              <section key={i} className="result-card fields barcode-group" aria-label={t('Barcode {i} · {format}', { i: i + 1, format: formatLabel(barcode.format) })}>
-                <header className="barcode-head">
-                  <span className="barcode-index" aria-hidden="true">{i + 1}</span>
-                  <span>
-                    <strong>{t('Barcode {i}', { i: i + 1 })}</strong>
-                    <small>{formatLabel(barcode.format)} · {fields.length === 1 ? t('1 dato') : t('{n} dati', { n: fields.length })}</small>
-                  </span>
-                </header>
-                <dl>
-                  {fields.map((f) => <Row key={f.ai} label={f.label} ai={f.ai} value={f.display} note={f.note} tone={f.tone} />)}
-                </dl>
-              </section>
-            ))}
-          </div>
-        )}
-
-        {/* Etichetta logistica: se un barcode non è stato letto, l'utente lo aggiunge (la domanda sui dati mancanti ha già il suo pulsante). */}
-        {isLabel(scan) && !(missing.length > 0 && !scan.assoc) && (
-          <button className="add-barcode" type="button" onClick={onCompanion}>
-            <ScanBarcode size={18} /> {t('Aggiungi un altro barcode dell’etichetta')}
-          </button>
-        )}
-
-        {(byBarcode ? details.filter(([, , ai]) => !ai) : details).length > 0 && (
-          <div className="vbg-reveal">
-            <h2 className="section-label">{t('Dettagli')}</h2>
-            <dl className="result-card fields">
-              {(byBarcode ? details.filter(([, , ai]) => !ai) : details).map(([label, value, ai]) => {
-                const field = ai ? notes[ai] : undefined
-                return <Row key={`${label}-${ai ?? ''}`} label={label} ai={ai} value={value} note={field?.note} tone={field?.tone} />
-              })}
-            </dl>
-          </div>
-        )}
 
         {vbg?.licensee && (
           <div className="vbg-reveal">
@@ -451,6 +446,12 @@ function VbgCard({ vbg, isProduct, onRetry }: { vbg?: Verification; isProduct: b
         <button className="cta cta-navy vbg-reveal" type="button" onClick={onRetry}>
           <RotateCcw size={18} /> {t('Riprova la verifica')}
         </button>
+      )}
+
+      {vbg.updated && (
+        <p className="vbg-updated vbg-reveal">
+          {t('Ultimo aggiornamento')} <strong>{vbg.updated}</strong>
+        </p>
       )}
     </div>
   )
@@ -722,9 +723,14 @@ function CoreAttributes({ vbg }: { vbg: Verification }) {
 
 function Row({ label, value, ai, note, tone }: { label: string; value: string; ai?: string; note?: string; tone?: string }) {
   return (
-    <div className="field">
+    <div className={`field ${ai ? 'has-icon' : ''}`}>
       <dt>
-        {label}
+        {ai && (
+          <span className="field-icon" aria-hidden="true">
+            {createElement(aiIcon(ai), { size: 18, strokeWidth: 1.9 })}
+          </span>
+        )}
+        <span className="field-label">{label}</span>
         {ai && <span className="ai">{ai}</span>}
       </dt>
       <dd>

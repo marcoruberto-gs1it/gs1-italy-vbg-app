@@ -12,9 +12,12 @@ export type Hit = {
   symbol?: SymbolMatrix
 }
 
+/** Soglia per separare barre e spazi: ognuna legge immagini che le altre perdono (sfocate, poco contrastate, con riflessi). */
+export type Binarizer = 'LocalAverage' | 'GlobalHistogram' | 'FixedThreshold'
+
 export type DecoderRequest =
-  /** binarizer: soglia per separare barre e spazi (FixedThreshold aiuta con le immagini un po' sfocate). */
-  | { type: 'frame'; id: number; width: number; height: number; buffer: ArrayBuffer; binarizer?: 'LocalAverage' | 'FixedThreshold' }
+  /** denoise: ripulisce i codici 2D stampati male o a punti (Data Matrix incisi, QR rovinati). */
+  | { type: 'frame'; id: number; width: number; height: number; buffer: ArrayBuffer; binarizer?: Binarizer; denoise?: boolean }
   | { type: 'file'; id: number; blob: Blob }
 
 export type DecoderResponse =

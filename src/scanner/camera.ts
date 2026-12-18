@@ -14,12 +14,14 @@ const IDLE_RELEASE_MS = 90_000
 let stream: MediaStream | null = null
 let pending: Promise<MediaStream> | null = null
 let idleTimer: number | undefined
+// Fotocamera scelta dall'utente, anche quando il browser non può salvarla.
+let chosen: string | undefined
 
 function remembered() {
   try {
-    return localStorage.getItem(DEVICE_KEY) ?? undefined
+    return localStorage.getItem(DEVICE_KEY) ?? chosen
   } catch {
-    return undefined
+    return chosen
   }
 }
 
@@ -33,6 +35,7 @@ function remember(stream: MediaStream) {
 }
 
 function forget() {
+  chosen = undefined
   try {
     localStorage.removeItem(DEVICE_KEY)
   } catch {
@@ -92,6 +95,50 @@ async function preferMainBackCamera(opened: MediaStream): Promise<MediaStream> {
     return opened
   }
 }
+
+/** Una fotocamera del dispositivo, con il tipo ricavato dal nome che le dà il browser (quando lo dice). */
+export type CameraInfo = {
+  deviceId: string
+  label: string
+  facing: 'back' | 'front' | 'unknown'
+  /** ultra = ultra grandangolo, tele = teleobiettivo, multi = più obiettivi che si alternano da soli (iPhone). */
+  lens: 'main' | 'ultra' | 'tele' | 'multi' | 'unknown'
+}
+
+/**
+ * Le fotocamere visibili al browser. I nomi arrivano solo dopo il permesso e dipendono dal sistema:
+ * iPhone ("Back Ultra Wide Camera", "Fotocamera teleobiettivo posteriore"…), Android ("camera2 2, facing back"),
+ * computer (nome della webcam). Il fattore di ingrandimento non è mai esposto: lo deduciamo dal nome.
+ */
+export async function listCameras(): Promise<CameraInfo[]> {
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput' && d.deviceId)
+  return devices.map((d) => {
+    const label = d.label.toLowerCase()
+    const facing = /front|user|anterior|frontal/.test(label) ? 'front' : /back|rear|environment|posterior/.test(label) ? 'back' : 'unknown'
+    const lens = /ultra/.test(label)
+      ? 'ultra'
+      : /tele/.test(label)
+        ? 'tele'
+        : /triple|tripla|dual|doppia/.test(label)
+          ? 'multi'
+          : facing === 'back'
+            ? 'main'
+            : 'unknown'
+    return { deviceId: d.deviceId, label: d.label, facing, lens }
+  })
+}
+
+/** Usa questa fotocamera da ora in poi (anche alle prossime visite): chiude lo stream attuale, la prossima apertura usa lei. */
+export function preferCamera(deviceId: string) {
+  releaseCamera()
+  try {
+    localStorage.setItem(DEVICE_KEY, deviceId)
+  } catch {
+    /* archiviazione non disponibile */
+  }
+  chosen = deviceId
+}
+
 
 /** Restituisce lo stream della fotocamera, aprendolo solo se non ce n'è già uno attivo. */
 export async function acquireCamera(): Promise<MediaStream> {
