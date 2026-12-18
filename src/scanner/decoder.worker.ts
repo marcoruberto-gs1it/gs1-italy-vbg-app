@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { prepareZXingModule, readBarcodes, type ReaderOptions } from 'zxing-wasm/reader'
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url'
+import { escapeGs1Hri } from './hri'
 import type { DecoderRequest, DecoderResponse, Hit } from './types'
 
 const ready = prepareZXingModule({
@@ -30,7 +31,8 @@ async function read(input: Blob | ImageData, opts: ReaderOptions): Promise<Hit[]
   const hits = (await readBarcodes(input, opts))
     .filter((result) => result.isValid && result.text && !seen.has(result.text) && seen.add(result.text))
     .map((hit) => ({
-      text: hit.text,
+      // Dati GS1: HRI con le "(" dei valori distinte da quelle degli AI (vedi escapeGs1Hri).
+      text: hit.contentType === 'GS1' ? escapeGs1Hri(hit.text, hit.bytes) : hit.text,
       format: hit.format,
       symbologyIdentifier: hit.symbologyIdentifier,
       position: hit.position,
@@ -39,6 +41,32 @@ async function read(input: Blob | ImageData, opts: ReaderOptions): Promise<Hit[]
   // Un ITF inclinato può essere letto anche a metà (10 cifre invece di 14): se nella stessa immagine c'è la
   // lettura completa, quella parziale si scarta.
   return hits.filter((hit) => hit.format !== 'ITF' || !hits.some((other) => other !== hit && other.format === 'ITF' && other.text.includes(hit.text)))
+}
+
+/** Lato più lungo di una foto passata al lettore: le foto da 12 MP restano intere, quelle enormi si riducono. */
+const PHOTO_MAX_SIDE = 4096
+
+/**
+ * Foto → pixel con il decoder del browser, che legge anche WebP, AVIF e (su Safari) HEIC e applica
+ * l'orientamento EXIF. Se il browser non può, si passa il file al lettore (JPEG, PNG, GIF, BMP).
+ */
+async function pixelsOf(blob: Blob): Promise<ImageData | Blob> {
+  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas === 'undefined') return blob
+  let bitmap: ImageBitmap | undefined
+  try {
+    bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' })
+    const f = Math.min(1, PHOTO_MAX_SIDE / Math.max(bitmap.width, bitmap.height))
+    const width = Math.max(1, Math.round(bitmap.width * f))
+    const height = Math.max(1, Math.round(bitmap.height * f))
+    const ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })
+    if (!ctx) return blob
+    ctx.drawImage(bitmap, 0, 0, width, height)
+    return ctx.getImageData(0, 0, width, height)
+  } catch {
+    return blob
+  } finally {
+    bitmap?.close()
+  }
 }
 
 self.onmessage = async ({ data }: MessageEvent<DecoderRequest>) => {
@@ -54,8 +82,9 @@ self.onmessage = async ({ data }: MessageEvent<DecoderRequest>) => {
       })
     } else {
       // Foto: se la soglia standard non trova nulla si riprova con quella fissa, che regge meglio le foto mosse o sfocate.
-      hits = await read(data.blob, options)
-      if (!hits.length) hits = await read(data.blob, { ...options, binarizer: 'FixedThreshold' })
+      const image = await pixelsOf(data.blob)
+      hits = await read(image, options)
+      if (!hits.length) hits = await read(image, { ...options, binarizer: 'FixedThreshold' })
     }
     post({ type: 'result', id: data.id, hits })
   } catch (error) {

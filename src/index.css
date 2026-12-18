@@ -101,3 +101,26 @@ ol {
   padding: 0;
   list-style: none;
 }
+
+/* Errore imprevisto nell'interfaccia (ErrorBoundary): come ripartire, al posto di una pagina bianca. */
+.fatal {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 14px;
+  min-height: 100dvh;
+  padding: 32px var(--gutter);
+  text-align: center;
+}
+
+.fatal h1 {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.fatal p {
+  max-width: 320px;
+  color: var(--muted);
+  line-height: 1.5;
+}

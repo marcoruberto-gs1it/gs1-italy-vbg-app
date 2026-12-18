@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { checkDigitOk } from '../gs1/aiDictionary'
 import { acquireCamera, listCameras, parkCamera, preferCamera, type CameraInfo } from './camera'
-import { byPosition } from './decodeImage'
+import { readingOrder } from './decodeImage'
 import type { Binarizer, DecoderRequest, DecoderResponse, Hit, Quad } from './types'
 
-export type CameraError = 'insecure' | 'unsupported' | 'denied' | 'notfound' | 'busy' | 'unknown'
+/** decoder: il lettore dei barcode (WebAssembly nel worker) non si è caricato, per esempio senza rete. */
+export type CameraError = 'insecure' | 'unsupported' | 'denied' | 'notfound' | 'busy' | 'decoder' | 'unknown'
 export type CameraStatus = 'starting' | 'live' | 'error'
 
 /**
@@ -119,6 +120,12 @@ function devicePresets(min: number, max: number) {
 
 const watchedTracks = new WeakSet<MediaStreamTrack>()
 
+/** Barcode e riquadri nell'ordine di lettura di un'etichetta (vedi byPosition), sempre allineati. */
+function inReadingOrder(items: { hit: Hit; quad: Quad }[]) {
+  const sorted = [...items].sort((a, b) => readingOrder(a.hit, b.hit))
+  return { hits: sorted.map((i) => i.hit), quads: sorted.map((i) => i.quad) }
+}
+
 export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabled, active, onDetect, onCollect, skip }: Options) {
   const [status, setStatus] = useState<CameraStatus>('starting')
   const [error, setError] = useState<CameraError | null>(null)
@@ -152,36 +159,19 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
     skipRef.current = new Map((skip ?? []).map((text) => [text, now]))
   }, [skip])
 
+  /*
+   * I barcode da ignorare tornano leggibili solo se non si vedono per SKIP_GONE mentre lo scanner legge:
+   * il tempo di avvio della fotocamera e le pause (esito, pannello aperto) non contano.
+   */
+  const refreshSkip = useCallback(() => {
+    const now = performance.now()
+    for (const text of skipRef.current.keys()) skipRef.current.set(text, now)
+  }, [])
+
   useEffect(() => {
     onDetectRef.current = onDetect
     onCollectRef.current = onCollect
   }, [onDetect, onCollect])
-
-  useEffect(() => {
-    const worker = new Worker(new URL('./decoder.worker.ts', import.meta.url), { type: 'module' })
-    const pending = pendingRef.current
-    worker.onmessage = ({ data }: MessageEvent<DecoderResponse>) => {
-      if (data.type !== 'result') return
-      pending.get(data.id)?.(data.hits)
-      pending.delete(data.id)
-    }
-    workerRef.current = worker
-    return () => {
-      worker.terminate()
-      pending.forEach((resolve) => resolve([]))
-      pending.clear()
-      workerRef.current = null
-    }
-  }, [])
-
-  const decode = useCallback((request: DecoderRequest, transfer: Transferable[] = []) => {
-    const worker = workerRef.current
-    if (!worker) return Promise.resolve([] as Hit[])
-    return new Promise<Hit[]>((resolve) => {
-      pendingRef.current.set(request.id, resolve)
-      worker.postMessage(request, transfer)
-    })
-  }, [])
 
   const updateZoom = useCallback((next: Zoom | null) => {
     zoomRef.current = next
@@ -200,6 +190,62 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
     setTorch({ available: false, on: false })
   }, [videoRef])
 
+  /** Le letture in attesa si chiudono senza risultati (worker chiuso o fallito). */
+  const settlePending = useCallback(() => {
+    pendingRef.current.forEach((resolve) => resolve([]))
+    pendingRef.current.clear()
+  }, [])
+
+  /*
+   * Lettore dei barcode nel worker: creato all'apertura dello scanner (il WebAssembly si scarica mentre parte
+   * la fotocamera) e ricreato da "Riprova" se non si è caricato. Se manca, lo scanner lo dice invece di
+   * restare inquadrato senza leggere mai (es. modulo non scaricato perché la rete è caduta).
+   */
+  const createWorker = useCallback(() => {
+    const worker = new Worker(new URL('./decoder.worker.ts', import.meta.url), { type: 'module' })
+    const fail = () => {
+      worker.terminate()
+      if (workerRef.current !== worker) return
+      workerRef.current = null
+      settlePending()
+      stop()
+      setError('decoder')
+      setStatus('error')
+    }
+    worker.onmessage = ({ data }: MessageEvent<DecoderResponse>) => {
+      if (data.type === 'error') return fail()
+      if (data.type !== 'result') return
+      pendingRef.current.get(data.id)?.(data.hits)
+      pendingRef.current.delete(data.id)
+    }
+    worker.onerror = (event) => {
+      event.preventDefault()
+      fail()
+    }
+    workerRef.current = worker
+    return worker
+  }, [settlePending, stop])
+
+  useEffect(() => {
+    createWorker()
+    return () => {
+      workerRef.current?.terminate()
+      workerRef.current = null
+      settlePending()
+    }
+  }, [createWorker, settlePending])
+
+  const decode = useCallback(
+    (request: DecoderRequest, transfer: Transferable[] = []) => {
+      const worker = workerRef.current ?? createWorker()
+      return new Promise<Hit[]>((resolve) => {
+        pendingRef.current.set(request.id, resolve)
+        worker.postMessage(request, transfer)
+      })
+    },
+    [createWorker],
+  )
+
   const start = useCallback(async () => {
     const session = ++sessionRef.current
     setError(null)
@@ -217,8 +263,10 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
     try {
       const stream = await acquireCamera()
       if (session !== sessionRef.current) return
-      streamRef.current = stream
       const track = stream.getVideoTracks()[0]
+      // Uno stream senza video non serve allo scanner: lo si tratta come fotocamera non trovata.
+      if (!track) throw new DOMException('Nessuna traccia video', 'NotFoundError')
+      streamRef.current = stream
       const capabilities = (track.getCapabilities?.() ?? {}) as Capabilities
       const settings = track.getSettings()
       if (capabilities.focusMode?.includes('continuous')) {
@@ -279,6 +327,8 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
   // Avvio, arresto quando la pagina è nascosta, ripresa quando torna visibile.
   useEffect(() => {
     if (!enabled) return
+    // L'effetto sincronizza un sistema esterno (la fotocamera): start() azzera anche lo stato di errore.
+    // oxlint-disable-next-line react/set-state-in-effect
     void start()
     const onVisibility = () => {
       if (document.hidden) stop()
@@ -299,11 +349,12 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
     if (!video || !streamRef.current) return
     if (active) {
       candidatesRef.current.clear()
+      refreshSkip()
       void video.play().catch(() => {})
     } else {
       video.pause()
     }
-  }, [active, videoRef])
+  }, [active, videoRef, refreshSkip])
 
   // Ciclo di decodifica: un solo fotogramma in volo verso il worker alla volta.
   useEffect(() => {
@@ -322,17 +373,23 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
       if (!items.length) return
       activeRef.current = false
       label = null
-      const ordered = byPosition(items.map((i) => i.hit))
-      onDetectRef.current(ordered, ordered.map((hit) => items.find((i) => i.hit === hit)!.quad))
+      const { hits, quads } = inReadingOrder(items)
+      onDetectRef.current(hits, quads)
     }
     // Fine della raccolta: i barcode da confermare (vedi NEEDS_CONFIRM) valgono solo se letti almeno due volte.
     const closeLabel = () => {
       if (!label) return
-      const items = [...label.seen.values()].filter((i) => !NEEDS_CONFIRM.test(i.hit.format) || i.count > 1)
+      const seen = [...label.seen.values()]
+      // Un ITF letto a metà: si scarta se c'è la lettura completa, altrimenti deve ripetersi più volte.
+      const partOfFull = (hit: Hit) => seen.some((o) => o.hit !== hit && o.hit.format === 'ITF' && o.hit.text.includes(hit.text))
+      const items = seen.filter((i) =>
+        isPartialItf(i.hit) ? !partOfFull(i.hit) && i.count >= 3 : !NEEDS_CONFIRM.test(i.hit.format) || i.count > 1,
+      )
       label = null
       deliver(items)
     }
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    refreshSkip()
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick)
@@ -360,7 +417,7 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
       const vy = (vh - visH) / 2
 
       // Durante la raccolta di un'etichetta: tutta l'area, alla risoluzione piena. Altrimenti il ciclo dei passaggi.
-      const step = label ? null : PASSES[pass++ % PASSES.length]
+      const step = label ? null : (PASSES[pass++ % PASSES.length] ?? null)
       let [sx, sy, sw, sh] = [vx, vy, visW, visH]
       if (step?.region === 'center') {
         sw = visW * CENTER_W
@@ -394,13 +451,14 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
           bottomLeft: toScreen(p.bottomLeft),
         })
 
-        // Barcode appena letti ancora inquadrati: si ignorano (e si ricorda che ci sono ancora).
+        // Barcode appena letti ancora inquadrati: si ignorano (e si ricorda che ci sono ancora). Il tempo è
+        // quello del fotogramma, non della risposta: la prima lettura aspetta anche il caricamento del lettore.
         const t = performance.now()
-        for (const [text, seen] of skipRef.current) if (t - seen > SKIP_GONE) skipRef.current.delete(text)
+        for (const [text, seen] of skipRef.current) if (now - seen > SKIP_GONE) skipRef.current.delete(text)
         if (skipRef.current.size) {
           hits = hits.filter((hit) => {
             if (!skipRef.current.has(hit.text)) return true
-            skipRef.current.set(hit.text, t)
+            skipRef.current.set(hit.text, now)
             return false
           })
         }
@@ -414,9 +472,8 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
             label.seen.set(hit.text, { hit, quad: quadOf(hit), count: (known?.count ?? 0) + 1 })
           }
           // Evidenziazione dal vivo: i barcode visti finora, nell'ordine di lettura dell'etichetta.
-          const seen = [...label.seen.values()]
-          const ordered = byPosition(seen.map((i) => i.hit))
-          onCollectRef.current?.(ordered, ordered.map((hit) => seen.find((i) => i.hit === hit)!.quad))
+          const { hits: ordered, quads } = inReadingOrder([...label.seen.values()])
+          onCollectRef.current?.(ordered, quads)
           if (labelDone(performance.now())) closeLabel()
           return
         }
@@ -439,8 +496,10 @@ export function useScanner(videoRef: RefObject<HTMLVideoElement | null>, { enabl
     return () => {
       stopped = true
       cancelAnimationFrame(raf)
+      // Raccolta interrotta (cambio fotocamera, app in background, errore): via i riquadri a schermo.
+      if (label) onCollectRef.current?.([], [])
     }
-  }, [status, mirrored, decode, videoRef])
+  }, [status, mirrored, decode, videoRef, refreshSkip])
 
   const toggleTorch = useCallback(async () => {
     const track = streamRef.current?.getVideoTracks()[0]

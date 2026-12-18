@@ -74,7 +74,7 @@ describe('valori leggibili', () => {
 describe('scomposizione con la GS1 Barcode Syntax Engine', () => {
   const ais = async (raw: string, format = 'Manuale') => {
     const scan = await interpretScan(raw, format)
-    return [scan.primary, ...scan.fields].filter(Boolean).map((f) => `${f!.ai}=${f!.value}`)
+    return [...(scan.primary ? [scan.primary] : []), ...scan.fields].map((f) => `${f.ai}=${f.value}`)
   }
   it('non perde gli AI che il Digital Link Toolkit non conosce', async () => {
     expect(await ais('(01)09506000134352(7011)251231(235)ABC(10)L1')).toEqual(['01=09506000134352', '10=L1', '235=ABC', '7011=251231'])

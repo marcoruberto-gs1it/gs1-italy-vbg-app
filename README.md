@@ -20,6 +20,17 @@ npm run dev
 
 Il server di sviluppo usa HTTPS con un certificato self-signed ed è esposto in rete locale: apri dal telefono l'indirizzo `Network` mostrato da Vite e accetta l'avviso del certificato. I browser consentono la fotocamera solo su HTTPS o `localhost`.
 
+### Controlli sul codice
+
+```sh
+npm run build   # TypeScript in modalità strict (anche noUncheckedIndexedAccess) e build
+npm run lint    # oxlint: errori di correttezza, codice sospetto, regole degli hook React
+npm test        # vitest: logica GS1, Verified by GS1, sicurezza dei link, scanner, Worker
+npx tsc -p tsconfig.worker.json --noEmit   # tipi del Worker
+```
+
+Tutti e quattro devono passare senza errori né avvisi. I test usano solo dati di fantasia (GTIN di esempio GS1 con prefisso 950, domini `example.com`).
+
 ### Permesso fotocamera
 
 L'app chiede la fotocamera una sola volta per sessione (`src/scanner/camera.ts`): lo stream viene riusato a ogni apertura dello scanner, la fotocamera scelta viene ricordata e viene rilasciata solo dopo 90 secondi di inattività o quando l'app va in background. Se il browser salva il permesso, non viene più chiesto neanche nelle visite successive.
@@ -94,9 +105,11 @@ Senza chiave l'app funziona, e nel rapporto il controllo risulta "Non attivo".
 
 Un GS1 Digital Link può stare su qualsiasi dominio, quindi un QR Code Standard GS1 con un GTIN autentico può comunque puntare a un sito truffa. `src/gs1/linkSafety.ts` valuta ogni link letto e la card "Link nel QR Code Standard GS1" (subito sotto il codice) lo mostra separato dalla verifica del prodotto:
 
-- **Link verificato**: il dominio è `id.gs1.org` oppure è tra i link o il sito web registrati dal titolare del codice su Verified by GS1. Il link si apre direttamente.
+- **Link verificato**: il dominio è `id.gs1.org` oppure è tra i link (di ogni tipo e lingua) o il sito web registrati dal titolare del codice su Verified by GS1. Il link si apre direttamente.
+  - Sui servizi che danno un sottodominio a chiunque (es. `marchio.myshopify.com`) conta il sottodominio del titolare, non tutto il servizio.
+  - Sulle piattaforme dove le pagine di tutti stanno sotto lo stesso dominio (es. `facebook.com/marchio`, `sites.google.com/view/marchio`) conta la pagina registrata dal titolare e le sue sottopagine.
 - **Dominio non riconosciuto**: il pulsante principale apre lo stesso codice tramite il resolver GS1 (`id.gs1.org`); il link originale si apre solo dopo una conferma che mostra il dominio.
-- **Link sospetto**: dominio che imita uno registrato (es. `bariila.com` invece di `barilla.com`), caratteri internazionali (`xn--`), una "@" che nasconde il dominio, oppure un indirizzo IP.
+- **Link sospetto**: dominio che imita uno registrato (es. `marchi0esempio.it` invece di `marchioesempio.it`; i domini del titolare non si confrontano tra loro), caratteri internazionali (`xn--`), una "@" che nasconde il dominio, oppure un indirizzo IP.
 - Vengono segnalati anche i collegamenti in `http` e i link accorciati. I codici che contengono un link qualsiasi, senza dati GS1, passano sempre dalla conferma.
 
 Terminologia: un codice QR con dati GS1 è sempre chiamato "QR Code Standard GS1". Un codice QR senza dati GS1 non viene chiamato così ("Codice con link" / "Codice con testo"), per non attribuirgli una conformità che non ha.
@@ -131,11 +144,16 @@ A ogni push su `main` il workflow `.github/workflows/pages.yml` compila l'app e 
 
 - `BASE_PATH` imposta il percorso `/gs1-italy-vbg-app/`.
 - `VITE_VBG_BASE` punta il frontend al proxy del Cloudflare Worker, perché Pages serve solo file statici.
-- Il Worker accetta chiamate da altri domini solo da `https://marcoruberto-gs1it.github.io` (`ALLOWED_ORIGINS` in `worker/index.ts`). Se cambia il dominio, aggiornalo lì e ripubblica il Worker.
+- Il Worker accetta chiamate da altri domini solo da `https://marcoruberto-gs1it.github.io` (`ALLOWED_ORIGINS` in `worker/guards.ts`). Se cambia il dominio, aggiornalo lì e ripubblica il Worker.
 
 ## Worker Cloudflare (API)
 
-`worker/index.ts` espone solo le API (`/api/vbg/<chiave>/`, `/api/linkcheck`, `/api/events`); l'app è su GitHub Pages. Aggiunge il token, che è un secret di Cloudflare, e accetta un solo codice per richiesta, solo in POST e solo sugli endpoint di lettura dell'app, con un limite di 30 richieste al minuto per IP. La configurazione è in `wrangler.jsonc`.
+`worker/index.ts` espone solo le API (`/api/vbg/<chiave>/`, `/api/linkcheck`, `/api/events`); l'app è su GitHub Pages. Aggiunge il token, che è un secret di Cloudflare, e accetta un solo codice per richiesta, solo in POST e solo sugli endpoint di lettura dell'app. La configurazione è in `wrangler.jsonc`; i controlli sulle richieste sono in `worker/guards.ts` (con i test).
+
+- **Origine**: solo l'app su GitHub Pages (`ALLOWED_ORIGINS` in `worker/guards.ts`); le richieste devono essere JSON, quindi un altro sito non può inviarle senza il controllo CORS del browser.
+- **Limiti per IP** (per gli IPv6 conta la rete /64): verifiche VbG 30/min, controllo dei link 30/min, statistiche 60/min, ognuno con un contatore separato.
+- **Corpo della richiesta**: al massimo 8 KB; la chiave GS1 deve rispettare il set di caratteri GS1 (massimo 90 caratteri).
+- **Dati personali**: per i GSRN (8017, 8018), che identificano persone, la chiave non viene salvata nelle statistiche.
 
 ```sh
 npx wrangler login                        # una volta

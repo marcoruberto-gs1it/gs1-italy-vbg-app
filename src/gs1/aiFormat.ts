@@ -35,13 +35,20 @@ function gs1Year(yy: number) {
   return century + yy
 }
 
-/** Data YYMMDD (DD = 00: ultimo giorno del mese) o YYYYMMDD. */
-function parseDate(value: string): Date | null {
+/**
+ * Data YYMMDD (DD = 00: ultimo giorno del mese) o YYYYMMDD. null se la data non esiste (mese 13, 29
+ * febbraio di un anno non bisestile…): non va mostrata come un'altra data vera. L'errore lo segnala
+ * il controllo di sintassi.
+ */
+export function parseDate(value: string): Date | null {
   const long = value.length === 8
   if (!/^\d+$/.test(value) || (value.length !== 6 && !long)) return null
   const year = long ? Number(value.slice(0, 4)) : gs1Year(Number(value.slice(0, 2)))
   const [month, day] = [Number(value.slice(-4, -2)), Number(value.slice(-2))]
-  return day === 0 ? new Date(year, month, 0) : new Date(year, month - 1, day)
+  if (month < 1 || month > 12) return null
+  if (day === 0) return new Date(year, month, 0)
+  const date = new Date(year, month - 1, day)
+  return date.getMonth() === month - 1 && date.getDate() === day ? date : null
 }
 
 function dateText(value: string) {
@@ -155,10 +162,10 @@ export function readable(ai: string, value: string, countries: Map<string, strin
     case 'roll': {
       // Larghezza (mm), lunghezza (m), diametro interno (mm), senso di avvolgimento, giunte.
       if (!/^\d{14}$/.test(value)) return { display: value }
-      const direction = { '0': t('avvolgimento esterno'), '1': t('avvolgimento interno'), '9': t('avvolgimento non definito') }[value[12]] ?? value[12]
+      const direction = { '0': t('avvolgimento esterno'), '1': t('avvolgimento interno'), '9': t('avvolgimento non definito') }[value.charAt(12)] ?? value.charAt(12)
       return {
         display: t('larghezza {w} mm · lunghezza {l} m · diametro interno {d} mm · {dir} · giunte: {s}', {
-          w: Number(value.slice(0, 4)), l: Number(value.slice(4, 9)), d: Number(value.slice(9, 12)), dir: direction, s: value[13],
+          w: Number(value.slice(0, 4)), l: Number(value.slice(4, 9)), d: Number(value.slice(9, 12)), dir: direction, s: value.charAt(13),
         }),
       }
     }

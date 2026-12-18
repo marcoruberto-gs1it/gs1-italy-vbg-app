@@ -28,12 +28,6 @@ const steps = [
 
 const vbgAttributes = ['GTIN', k('Marca'), k('Descrizione del prodotto'), k('Immagine del prodotto'), k('Categoria GPC'), k('Contenuto netto'), k('Paese di vendita')]
 
-export const infoTitles: Record<InfoTopic, string> = {
-  get codes() { return t('Cosa puoi leggere') },
-  get how() { return t('Come funziona') },
-  vbg: 'Verified by GS1',
-}
-
 export function InfoContent({ topic, onTryDemo }: { topic: InfoTopic; onTryDemo: () => void }) {
   const scope = useRef<HTMLDivElement>(null)
 

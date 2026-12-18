@@ -1,4 +1,4 @@
-import type { ScanResult } from '../gs1/interpret'
+import type { Field, ScanResult } from '../gs1/interpret'
 import { PRIMARY_KEYS } from '../gs1/aiDictionary'
 import { canVerify, type Verification } from '../gs1/vbg'
 import type { SyntaxCheck } from '../gs1/syntax'
@@ -37,9 +37,14 @@ const aisOf = (scan: Scan) => [...(scan.primary ? [scan.primary] : []), ...scan.
  * barcode (stesso valore) compare in ciascun gruppo. null se l'articolo è stato letto da un solo barcode.
  */
 export function fieldsByBarcode(scan: Scan) {
-  if (!scan.barcodes || scan.barcodes.some((b) => !b.ais)) return null
+  if (!scan.barcodes) return null
   const all = [...(scan.primary ? [scan.primary] : []), ...scan.fields]
-  return scan.barcodes.map((barcode) => ({ barcode, fields: barcode.ais!.map((ai) => all.find((f) => f.ai === ai)).filter((f) => f !== undefined) }))
+  const groups: { barcode: Barcode; fields: Field[] }[] = []
+  for (const barcode of scan.barcodes) {
+    if (!barcode.ais) return null // scansione salvata prima della 1.4.1: AI per barcode non noti
+    groups.push({ barcode, fields: barcode.ais.flatMap((ai) => all.filter((f) => f.ai === ai).slice(0, 1)) })
+  }
+  return groups
 }
 
 export type Combination =
@@ -178,12 +183,18 @@ export function codeType(scan: Scan): CodeType {
 }
 
 /**
+ * ITF-14: un ITF che codifica esattamente 14 cifre con un GTIN. Si guarda il contenuto letto, non il GTIN
+ * (che per un ITF di 12 cifre è già completato a 14 con gli zeri).
+ */
+const isItf14 = (scan: Scan) => scan.format === 'ITF' && scan.primary?.ai === '01' && /^\d{14}$/.test(scan.raw.trim().replace(/^\][A-Za-z]\d/, ''))
+
+/**
  * Nome da mostrare per i codici QR: "QR Code Standard GS1" solo se contengono dati GS1.
  * Un QR Code qualsiasi non viene chiamato così, per non attribuirgli una conformità che non ha.
  */
 export function withDisplayFormat<T extends Scan>(scan: T): T {
   // ITF con un GTIN a 14 cifre: è un ITF-14, simbologia degli standard GS1 (General Specifications §5.3).
-  if (scan.format === 'ITF' && scan.primary?.ai === '01' && scan.primary.value.length === 14) return { ...scan, format: 'ITF-14' }
+  if (isItf14(scan)) return { ...scan, format: 'ITF-14' }
   // Data Matrix con GS1 Digital Link: ammesso dagli standard GS1 (General Specifications §5.9).
   if (scan.format === 'Data Matrix' && scan.kind === 'gs1' && scan.url) return { ...scan, format: 'Data Matrix con GS1 Digital Link' }
   if (!/QR/i.test(scan.format) || scan.format === 'QR Code Standard GS1') return scan
@@ -229,7 +240,7 @@ export function gs1Compliance(scan: Scan): Compliance {
 
   const gs1Symbol =
     GS1_SYMBOLOGIES.test(scan.format) ||
-    (scan.format === 'ITF' && scan.primary?.ai === '01' && scan.primary.value.length === 14) ||
+    isItf14(scan) ||
     // GS1 Digital Link in un Data Matrix: ammesso dagli standard GS1.
     (/Data ?Matrix/i.test(scan.format) && scan.kind === 'gs1' && Boolean(scan.url))
 

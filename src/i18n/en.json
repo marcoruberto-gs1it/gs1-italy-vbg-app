@@ -394,5 +394,18 @@
   "Scegli la fotocamera": "Choose the camera",
   "Zoom": "Zoom",
   "Zoom {n}": "Zoom {n}",
-  "Tipo di link GS1": "GS1 link type"
+  "Tipo di link GS1": "GS1 link type",
+  "Troppe verifiche in poco tempo: riprova tra un minuto.": "Too many checks in a short time: try again in a minute.",
+  "Il servizio di verifica non accetta questo codice.": "The verification service does not accept this code.",
+  "Non è stato possibile leggere il codice: riprova.": "The code could not be read: try again.",
+  "Non è stato possibile leggere la foto: controlla la connessione o prova con un’altra foto.": "The photo could not be read: check your connection or try another photo.",
+  "Qualcosa non ha funzionato": "Something went wrong",
+  "Ricarica l’app per continuare. Le scansioni salvate restano su questo dispositivo.": "Reload the app to continue. Your saved scans stay on this device.",
+  "Ricarica l’app": "Reload the app",
+  "Svuota la cronologia e ricarica": "Clear history and reload",
+  "Lettore dei barcode non disponibile": "Barcode reader unavailable",
+  "Non è stato possibile caricarlo: controlla la connessione, poi riprova.": "It could not be loaded: check your connection, then try again.",
+  "La pagina è tra quelle registrate da {owner} su Verified by GS1.": "This page is one of those registered by {owner} on Verified by GS1.",
+  "La pagina è tra quelle registrate dal titolare del codice su Verified by GS1.": "This page is one of those registered by the code owner on Verified by GS1.",
+  "{domain} ospita pagine di chiunque: questa non è tra quelle registrate dal titolare su Verified by GS1.": "{domain} hosts pages by anyone: this one is not among those registered by the owner on Verified by GS1."
 }

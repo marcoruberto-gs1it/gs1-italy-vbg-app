@@ -7,14 +7,14 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Permessi minimi: la build (che esegue npm ci, test e build) legge soltanto; scrive su Pages solo il deploy.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
+# Un deploy già partito non viene interrotto da un push successivo (come nel modello ufficiale di GitHub).
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -39,6 +39,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

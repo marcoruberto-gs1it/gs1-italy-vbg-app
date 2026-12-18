@@ -33,12 +33,33 @@ const SHORTENERS = new Set([
 // Suffissi a due livelli più comuni, per ricavare il dominio registrabile (es. azienda.co.uk).
 const SECOND_LEVEL = new Set(['co.uk', 'org.uk', 'ac.uk', 'com.au', 'net.au', 'co.jp', 'co.nz', 'com.br', 'com.cn', 'co.za', 'com.mx', 'com.tr', 'co.in', 'com.ar', 'com.sg', 'co.kr', 'gov.it'])
 
-/** Dominio registrabile: "shop.barilla.com" → "barilla.com". */
+/**
+ * Servizi che danno a chiunque un sottodominio (sezione "private" della Public Suffix List): il sito
+ * di un'azienda è marchio.myshopify.com, non tutto myshopify.com.
+ */
+const HOSTING_SUFFIXES = new Set([
+  'myshopify.com', 'github.io', 'netlify.app', 'vercel.app', 'pages.dev', 'workers.dev', 'web.app', 'firebaseapp.com',
+  'herokuapp.com', 'azurewebsites.net', 'wixsite.com', 'squarespace.com', 'blogspot.com', 'wordpress.com', 'weebly.com',
+  'webflow.io', 'notion.site', 'glitch.me', 'onrender.com', 'fly.dev', 'carrd.co', 'jimdosite.com', 'altervista.org',
+  'business.site', 'framer.website', 'godaddysites.com', 'mystrikingly.com', 'company.site', 'square.site', 'ueniweb.com',
+])
+
+/**
+ * Piattaforme in cui le pagine di tutti stanno sotto lo stesso dominio (facebook.com/marchio,
+ * sites.google.com/view/marchio): il dominio non dice di chi è la pagina, serve confrontare l'indirizzo.
+ */
+const SHARED_PLATFORMS = new Set([
+  'google.com', 'facebook.com', 'instagram.com', 'linkedin.com', 'youtube.com', 'tiktok.com', 'x.com', 'twitter.com',
+  'pinterest.com', 'linktr.ee', 'medium.com', 'wa.me', 't.me', 'amazon.com', 'amazon.it', 'amazon.de', 'amazon.fr',
+  'amazon.es', 'amazon.co.uk', 'ebay.com', 'ebay.it', 'etsy.com', 'dropbox.com', 'canva.site', 'flowcode.com',
+])
+
+/** Dominio registrabile: "shop.marchio.com" → "marchio.com"; "marchio.myshopify.com" resta com'è. */
 export function registrableDomain(host: string) {
   const labels = host.toLowerCase().replace(/\.$/, '').split('.')
   if (labels.length <= 2) return labels.join('.')
   const lastTwo = labels.slice(-2).join('.')
-  return SECOND_LEVEL.has(lastTwo) ? labels.slice(-3).join('.') : lastTwo
+  return SECOND_LEVEL.has(lastTwo) || HOSTING_SUFFIXES.has(lastTwo) ? labels.slice(-3).join('.') : lastTwo
 }
 
 function hostOf(href: string) {
@@ -50,23 +71,51 @@ function hostOf(href: string) {
 }
 
 function levenshtein(a: string, b: string) {
+  // Una sola riga della matrice: row[j] è la distanza tra a[0..i] e b[0..j]. Gli indici restano sempre nei limiti.
   const row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  const at = (j: number) => row[j] ?? 0
   for (let i = 1; i <= a.length; i++) {
-    let prev = row[0]
+    let prev = at(0)
     row[0] = i
     for (let j = 1; j <= b.length; j++) {
-      const temp = row[j]
-      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1))
+      const temp = at(j)
+      row[j] = Math.min(at(j) + 1, at(j - 1) + 1, prev + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1))
       prev = temp
     }
   }
-  return row[b.length]
+  return at(b.length)
+}
+
+/**
+ * Indirizzi che il titolare ha registrato su Verified by GS1: tutti i link del linkset (ogni tipo e
+ * lingua, non solo quelli mostrati) e il sito web della licenza. Le verifiche salvate prima di
+ * `targets` hanno solo i link mostrati.
+ */
+function registeredHrefs(vbg?: Verification) {
+  if (!vbg) return []
+  return [...(vbg.targets ?? vbg.links.map((l) => l.href)), ...(vbg.licensee?.website ? [vbg.licensee.website] : [])]
 }
 
 /** Domini che il titolare del codice ha registrato su Verified by GS1. */
 export function registeredDomains(vbg?: Verification) {
-  const hrefs = [...(vbg?.links.map((l) => l.href) ?? []), ...(vbg?.licensee?.website ? [vbg.licensee.website] : [])]
-  return [...new Set(hrefs.map(hostOf).filter((h): h is string => Boolean(h)).map(registrableDomain))]
+  return [...new Set(registeredHrefs(vbg).map(hostOf).filter((h): h is string => Boolean(h)).map(registrableDomain))]
+}
+
+/** Host e percorso senza "www." e senza barra finale: "facebook.com/marchio". */
+const pageOf = (url: URL) => `${url.hostname.toLowerCase().replace(/^www\./, '')}${url.pathname.replace(/\/+$/, '')}`
+
+/** Su una piattaforma condivisa: l'indirizzo è una pagina registrata dal titolare o una sua sottopagina. */
+function withinRegisteredPage(url: URL, hrefs: string[]) {
+  const page = pageOf(url)
+  return hrefs.some((href) => {
+    try {
+      const registered = pageOf(new URL(href))
+      // Serve un percorso: "facebook.com" da solo non identifica nessuna pagina.
+      return registered.includes('/') && (page === registered || page.startsWith(`${registered}/`))
+    } catch {
+      return false
+    }
+  })
 }
 
 /**
@@ -101,25 +150,33 @@ export function assessLink(url: string, vbg: Verification | undefined | null, we
     return { url, host, level: warnings.length ? 'unknown' : 'trusted', reasons: [t('Resolver ufficiale GS1: porta alla pagina scelta dal titolare del codice.'), ...warnings, ...clean] }
   }
 
+  const hrefs = vbg ? registeredHrefs(vbg) : []
   const registered = vbg ? registeredDomains(vbg) : []
-  const name = domain.split('.')[0]
-  const imitates = registered.find((r) => {
-    const other = r.split('.')[0]
-    return r !== domain && name.length >= 4 && levenshtein(name, other) <= 2
-  })
+  const shared = SHARED_PLATFORMS.has(domain)
+  // Su una piattaforma condivisa conta la pagina, altrove il dominio.
+  const owned = shared ? withinRegisteredPage(parsed, hrefs) : registered.includes(domain)
+
+  // Imitazione: un dominio diverso da tutti quelli del titolare ma con un nome quasi uguale. I domini
+  // del titolare non si confrontano tra loro (marchio.it e marchio.com sono entrambi suoi).
+  const name = domain.split('.')[0] ?? ''
+  const imitates = registered.includes(domain)
+    ? undefined
+    : registered.find((r) => !SHARED_PLATFORMS.has(r) && name.length >= 4 && levenshtein(name, r.split('.')[0] ?? '') <= 2)
   if (imitates) danger.push(t('Il dominio somiglia a {domain}, registrato dal titolare, ma non è lo stesso.', { domain: imitates }))
 
   if (danger.length) return { url, host, level: 'danger', reasons: [...danger, ...warnings], imitates }
   if (vbg === undefined || webRisk === undefined) return { url, host, level: 'pending', reasons: [t('Controllo il dominio nel registro Verified by GS1 e negli elenchi di siti malevoli…')] }
 
-  if (registered.includes(domain)) {
+  if (owned) {
     const owner = vbg?.licensee?.name
-    return {
-      url,
-      host,
-      level: warnings.length ? 'unknown' : 'trusted',
-      reasons: [owner ? t('Il dominio {domain} è registrato da {owner} su Verified by GS1.', { domain, owner }) : t('Il dominio {domain} è registrato dal titolare del codice su Verified by GS1.', { domain }), ...warnings, ...clean],
-    }
+    const reason = shared
+      ? owner
+        ? t('La pagina è tra quelle registrate da {owner} su Verified by GS1.', { owner })
+        : t('La pagina è tra quelle registrate dal titolare del codice su Verified by GS1.')
+      : owner
+        ? t('Il dominio {domain} è registrato da {owner} su Verified by GS1.', { domain, owner })
+        : t('Il dominio {domain} è registrato dal titolare del codice su Verified by GS1.', { domain })
+    return { url, host, level: warnings.length ? 'unknown' : 'trusted', reasons: [reason, ...warnings, ...clean] }
   }
 
   const why =
@@ -129,8 +186,10 @@ export function assessLink(url: string, vbg: Verification | undefined | null, we
         ? t('Il registro Verified by GS1 non è raggiungibile: il dominio non è stato confrontato.')
         : vbg.state === 'invalid'
           ? t('Il codice contenuto nel link non risulta valido nel registro GS1.')
-          : registered.length
-        ? t('Il dominio {domain} non è tra quelli registrati dal titolare su Verified by GS1.', { domain })
-        : t('Il titolare non ha registrato siti o link su Verified by GS1: il dominio non è confrontabile.')
+          : shared
+            ? t('{domain} ospita pagine di chiunque: questa non è tra quelle registrate dal titolare su Verified by GS1.', { domain })
+            : registered.length
+              ? t('Il dominio {domain} non è tra quelli registrati dal titolare su Verified by GS1.', { domain })
+              : t('Il titolare non ha registrato siti o link su Verified by GS1: il dominio non è confrontabile.')
   return { url, host, level: 'unknown', reasons: [why, ...warnings, ...clean] }
 }

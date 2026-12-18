@@ -15,5 +15,6 @@ export function packSymbol(symbol: SymbolMatrix | undefined): StoredSymbol | und
 
 export function isDark(symbol: StoredSymbol, x: number, y: number) {
   const i = y * symbol.w + x
-  return (parseInt(symbol.hex[i >> 2], 16) >> (3 - (i & 3))) & 1
+  const nibble = symbol.hex[i >> 2]
+  return nibble === undefined ? 0 : (parseInt(nibble, 16) >> (3 - (i & 3))) & 1
 }

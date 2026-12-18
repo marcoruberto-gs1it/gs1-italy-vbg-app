@@ -5,6 +5,8 @@
  * aggiungendo il token, che resta un secret di Cloudflare (`wrangler secret put VBG_API_TOKEN`).
  */
 
+import { ALLOWED_ORIGINS, PERSONAL_KEYS, isJson, limitKey, originAllowed, readBody, vbgBody } from './guards'
+
 type Env = {
   VBG_API_TOKEN: string
   /** Chiave Google Web Risk (facoltativa): senza, il controllo dei siti malevoli risulta "non attivo". */
@@ -12,7 +14,10 @@ type Env = {
   /** Statistiche: progetto Supabase e chiave segreta (facoltativi: senza, gli eventi vengono ignorati). */
   SUPABASE_URL?: string
   SUPABASE_SECRET_KEY?: string
+  /** Limiti di richieste separati: le statistiche non consumano il margine delle verifiche. */
   VBG_LIMITER: RateLimit
+  LINK_LIMITER: RateLimit
+  EVENTS_LIMITER: RateLimit
 }
 
 const UPSTREAM = 'https://api.vbg.gs1it.org/v2'
@@ -20,11 +25,6 @@ const UPSTREAM = 'https://api.vbg.gs1it.org/v2'
 const APP_URL = 'https://marcoruberto-gs1it.github.io/gs1-italy-vbg-app/'
 // Solo gli endpoint in lettura usati dall'app.
 const KEYS = new Set(['gtin', 'gln', 'sscc', 'grai', 'giai', 'gsrn', 'gdti', 'ginc', 'gsin', 'gcn', 'cpid', 'gmn', 'itip'])
-// L'app invia sempre un solo codice per richiesta: niente interrogazioni massive con il token.
-const BODY = /^\["[0-9A-Za-z\-.%/]{1,80}"\]$/
-
-// Siti che possono chiamare il proxy da un altro dominio (CORS). L'app servita dal Worker stesso non ne ha bisogno.
-const ALLOWED_ORIGINS = new Set(['https://marcoruberto-gs1it.github.io'])
 
 function corsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('Origin')
@@ -41,6 +41,17 @@ function corsHeaders(request: Request): Record<string, string> {
 const json = (request: Request, status: number, message: string) =>
   new Response(JSON.stringify({ detail: message }), { status, headers: { 'Content-Type': 'application/json', ...corsHeaders(request) } })
 
+/**
+ * Controlli comuni a ogni POST: sito di provenienza, formato JSON, limite di richieste per IP (IPv6: per /64).
+ * Restituisce la risposta di rifiuto, oppure null se la richiesta può proseguire.
+ */
+async function admit(request: Request, limiter: RateLimit): Promise<Response | null> {
+  if (!originAllowed(request.headers.get('Origin'))) return json(request, 403, 'Origine non ammessa')
+  if (!isJson(request.headers.get('Content-Type'))) return json(request, 415, 'Serve Content-Type: application/json')
+  const { success } = await limiter.limit({ key: limitKey(request.headers.get('CF-Connecting-IP')) })
+  return success ? null : json(request, 429, 'Troppe richieste, riprova tra poco')
+}
+
 const THREAT_TYPES = ['MALWARE', 'SOCIAL_ENGINEERING', 'UNWANTED_SOFTWARE']
 
 /**
@@ -54,14 +65,12 @@ async function linkCheck(request: Request, env: Env, ctx: ExecutionContext): Pro
 
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
   if (request.method !== 'POST') return json(request, 405, 'Method not allowed')
-
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'anonimo'
-  const { success } = await env.VBG_LIMITER.limit({ key: ip })
-  if (!success) return json(request, 429, 'Troppe richieste, riprova tra poco')
+  const refused = await admit(request, env.LINK_LIMITER)
+  if (refused) return refused
 
   let target: string
   try {
-    const body = (await request.json()) as { url?: unknown }
+    const body = JSON.parse((await readBody(request)) ?? '') as { url?: unknown }
     target = typeof body.url === 'string' ? body.url : ''
     const parsed = new URL(target)
     if (!/^https?:$/.test(parsed.protocol) || target.length > 2048) throw new Error()
@@ -121,13 +130,11 @@ async function events(request: Request, env: Env, ctx: ExecutionContext): Promis
   const cors = corsHeaders(request)
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
   if (request.method !== 'POST') return json(request, 405, 'Method not allowed')
+  const refused = await admit(request, env.EVENTS_LIMITER)
+  if (refused) return refused
 
-  const ip = request.headers.get('CF-Connecting-IP') ?? 'anonimo'
-  const { success } = await env.VBG_LIMITER.limit({ key: ip })
-  if (!success) return json(request, 429, 'Troppe richieste, riprova tra poco')
-
-  const text = await request.text()
-  if (text.length > 8000) return json(request, 400, 'Richiesta non valida')
+  const text = await readBody(request)
+  if (text === null) return json(request, 413, 'Richiesta troppo grande')
   let row: Record<string, unknown>
   try {
     row = cleanEvent(JSON.parse(text) as Record<string, unknown>)
@@ -135,6 +142,8 @@ async function events(request: Request, env: Env, ctx: ExecutionContext): Promis
     return json(request, 400, 'Richiesta non valida')
   }
   if (!row.source) return json(request, 400, 'Richiesta non valida')
+  // Il GSRN identifica una persona: anche se un client lo inviasse, il valore non si salva.
+  if (typeof row.primary_ai === 'string' && PERSONAL_KEYS.has(row.primary_ai)) delete row.primary_key
 
   // Posizione approssimativa (paese, regione, città) dedotta da Cloudflare: nessun permesso chiesto all'utente.
   const cf = request.cf as IncomingRequestCfProperties | undefined
@@ -164,7 +173,8 @@ async function events(request: Request, env: Env, ctx: ExecutionContext): Promis
           const text = await res.text()
           const missing = res.status === 400 && text.includes('PGRST204') ? text.match(/'([a-z_]+)' column/)?.[1] : undefined
           if (!missing || !(missing in body)) {
-            console.error('Supabase', res.status, text)
+            // Solo stato e codice: il messaggio completo di PostgREST può contenere i valori della riga (città…).
+            console.error('Supabase', res.status, text.match(/"code"\s*:\s*"([^"]+)"/)?.[1] ?? '')
             return
           }
           const { [missing]: _omit, ...rest } = body
@@ -184,18 +194,18 @@ export default {
     const match = url.pathname.match(/^\/api\/vbg\/([a-z]+)\/$/)
     if (!match) return url.pathname.startsWith('/api/') ? json(request, 404, 'Not found') : Response.redirect(APP_URL, 301)
 
-    const key = match[1]
+    const [, key = ''] = match
     if (!KEYS.has(key)) return json(request, 404, 'Not found')
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(request) })
     if (request.method !== 'POST') return json(request, 405, 'Method not allowed')
     if (!env.VBG_API_TOKEN) return json(request, 500, 'VBG_API_TOKEN non configurato')
+    const refused = await admit(request, env.VBG_LIMITER)
+    if (refused) return refused
 
-    const ip = request.headers.get('CF-Connecting-IP') ?? 'anonimo'
-    const { success } = await env.VBG_LIMITER.limit({ key: ip })
-    if (!success) return json(request, 429, 'Troppe richieste, riprova tra poco')
-
-    const body = await request.text()
-    if (!BODY.test(body)) return json(request, 400, 'Richiesta non valida')
+    const text = await readBody(request)
+    if (text === null) return json(request, 413, 'Richiesta troppo grande')
+    const body = vbgBody(text)
+    if (!body) return json(request, 400, 'Richiesta non valida')
 
     const upstream = await fetch(`${UPSTREAM}/${key}/`, {
       method: 'POST',

@@ -4,9 +4,12 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-09-30",
   // Solo API: l'app è pubblicata su GitHub Pages. Le altre richieste vengono reindirizzate lì.
-  // Filtro anti-abuso: massimo 30 verifiche al minuto per indirizzo IP.
+  // Filtri anti-abuso per indirizzo IP (IPv6: per prefisso /64), separati per tipo di richiesta, così le
+  // statistiche e i controlli dei link non consumano il margine delle verifiche.
   "ratelimits": [
-    { "name": "VBG_LIMITER", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } }
+    { "name": "VBG_LIMITER", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
+    { "name": "LINK_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
+    { "name": "EVENTS_LIMITER", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } }
   ],
   "observability": { "enabled": true },
   // Statistiche sulle scansioni: la chiave è il secret SUPABASE_SECRET_KEY.

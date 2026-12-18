@@ -36,9 +36,9 @@ const TRADE_MEASURE = /^(31[0-6]|32\d|35[0-2]|35[67]|36[01]|36[4-6])\d$/
 const isVariableMeasureData = (ai: string) => ai === '30' || TRADE_MEASURE.test(ai) || /^39[235]\d$/.test(ai) || ai === '8001' || ai === '8005'
 
 /** Indicatore del GTIN contenuto in un AI (01, 02, 8006, 8026: GTIN-14 nelle prime 14 cifre). */
-function indicator(ai: string, value: string): string | undefined {
-  if (!['01', '02', '8006', '8026'].includes(ai) || !/^\d{14}/.test(value)) return undefined
-  return value[0]
+function indicator(ai: string, value: string | undefined): string | undefined {
+  if (value === undefined || !['01', '02', '8006', '8026'].includes(ai) || !/^\d{14}/.test(value)) return undefined
+  return value.charAt(0)
 }
 
 /** Avvisi sulle associazioni che dipendono dal valore dei dati. values: AI → valore. */
@@ -103,13 +103,15 @@ function requirementText(option: string) {
 export function missingFromEngine(message: string): AssociationNotice | null {
   const m = message.match(/Required AIs for AI \((\d{2,4})\) are not satisfied: ([\dn,+ ]+)/i)
   if (!m) return null
-  const options = m[2].split(',').map((s) => s.trim()).filter(Boolean)
+  // I due gruppi della regex esistono sempre quando c'è una corrispondenza.
+  const [, ai = '', required = ''] = m
+  const options = required.split(',').map((s) => s.trim()).filter(Boolean)
   const list = options.map(requirementText).join(` ${t('oppure')} `)
   return {
     kind: 'missing',
-    ai: m[1],
-    code: `missing:${m[1]}`,
+    ai,
+    code: `missing:${ai}`,
     needs: list,
-    message: t('«{name}» ({ai}) va insieme a: {list}.', { name: aiLabel(m[1]), ai: m[1], list }),
+    message: t('«{name}» ({ai}) va insieme a: {list}.', { name: aiLabel(ai), ai, list }),
   }
 }

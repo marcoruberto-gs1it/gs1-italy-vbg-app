@@ -14,6 +14,7 @@ const cameraMessages: Record<CameraError, [string, string]> = {
   insecure: [k('Serve una connessione sicura'), k('Apri l’app da un indirizzo https:// o da localhost.')],
   notfound: [k('Nessuna fotocamera trovata'), k('Collega una fotocamera o inserisci il codice a mano.')],
   busy: [k('Fotocamera occupata'), k('Chiudi le altre app che la stanno usando, poi riprova.')],
+  decoder: [k('Lettore dei barcode non disponibile'), k('Non è stato possibile caricarlo: controlla la connessione, poi riprova.')],
   unsupported: [k('Browser non compatibile'), k('Aggiorna il browser o inserisci il codice a mano.')],
   unknown: [k('Fotocamera non avviata'), k('Riprova, oppure inserisci il codice a mano.')],
 }
@@ -93,6 +94,7 @@ function quadStyle(q: Quad, linear: boolean): CSSProperties {
 
 export function Scanner({ paused, onRead, onClose, onManual, onImage, onIssue, hint, skip }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const sectionRef = useRef<HTMLElement>(null)
   const [lock, setLock] = useState<{ quad: Quad; linear: boolean } | null>(null)
   // Barcode rilevati in un'etichetta (più di uno): ognuno evidenziato e numerato come nel risultato.
   const [marks, setMarks] = useState<Quad[]>([])
@@ -100,12 +102,15 @@ export function Scanner({ paused, onRead, onClose, onManual, onImage, onIssue, h
 
   const onDetect = useCallback(
     (hits: Hit[], quads: Quad[]) => {
+      const [first] = hits
+      if (!first || !quads.length) return
       // Il mirino si aggancia all'area che contiene tutti i barcode letti.
-      const quad = quads.length === 1 ? quads[0] : enclosing(quads)
+      const quad = quads.length === 1 && quads[0] ? quads[0] : enclosing(quads)
       setMarks(quads.length > 1 ? quads : [])
-      setLock({ quad, linear: hits.length > 1 || !/QR|Matrix|Aztec|PDF417|MaxiCode/i.test(hits[0].format) })
+      setLock({ quad, linear: hits.length > 1 || !/QR|Matrix|Aztec|PDF417|MaxiCode/i.test(first.format) })
       navigator.vibrate?.(hits.length > 1 ? [35, 60, 35] : 35)
-      const rect = videoRef.current?.getBoundingClientRect()
+      // Le coordinate sono relative allo scanner, non al video: con lo zoom sull'immagine il video è ingrandito.
+      const rect = sectionRef.current?.getBoundingClientRect()
       const cx = (quad.topLeft.x + quad.topRight.x + quad.bottomRight.x + quad.bottomLeft.x) / 4
       const cy = (quad.topLeft.y + quad.topRight.y + quad.bottomRight.y + quad.bottomLeft.y) / 4
       onRead(hits, { x: cx + (rect?.left ?? 0), y: cy + (rect?.top ?? 0) })
@@ -154,7 +159,7 @@ export function Scanner({ paused, onRead, onClose, onManual, onImage, onIssue, h
   const errorText = camera.error ? cameraMessages[camera.error] : null
 
   return (
-    <section className={`scanner ${camera.mirrored ? 'is-mirrored' : ''}`} aria-label={t('Scanner')}>
+    <section ref={sectionRef} className={`scanner ${camera.mirrored ? 'is-mirrored' : ''}`} aria-label={t('Scanner')}>
       <video ref={videoRef} className="scanner-video" style={videoStyle} autoPlay muted playsInline />
 
       {camera.status !== 'error' && (

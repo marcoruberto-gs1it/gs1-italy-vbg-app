@@ -15,6 +15,7 @@ import { codeType, fieldsByBarcode, formatKind, gs1Compliance, isLabel, missingN
 import { Symbol2D } from './symbol'
 import { lang, t } from '../i18n'
 import { formatLabel } from '../lib/display'
+import { webUrl } from '../lib/url'
 
 /** Segna un testo da tradurre senza tradurlo subito. */
 const k = (s: string) => s
@@ -58,6 +59,8 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
   const compliance = gs1Compliance(scan)
   const notices = scan.syntax?.notices ?? []
   const missing = missingNotices(scan)
+  // Anche le verifiche salvate in cronologia da versioni precedenti: solo indirizzi web.
+  const website = webUrl(vbg?.licensee?.website)
   // Si disegna solo ciò che è stato davvero scansionato: il simbolo 2D modulo per modulo,
   // oppure le barre EAN/UPC-A, la cui codifica è univoca. Mai un barcode 1D al posto di un codice 2D.
   const drawBars = !scan.symbol && Boolean(barDigits) && /^(EAN-13|EAN-8|UPC-A)$/.test(scan.format)
@@ -111,7 +114,7 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
         gsap.from('.product-photo img', { scale: 0.85, opacity: 0, duration: 0.7, ease: 'power3.out', delay: delay + 0.1 })
         gsap.from('.core-row', { x: -12, opacity: 0, duration: 0.35, stagger: 0.07, ease: 'power2.out', delay: delay + 0.3 })
         gsap.from('.core-icon', { scale: 0, duration: 0.35, stagger: 0.07, ease: 'back.out(3)', delay: delay + 0.4 })
-        gsap.from('.vbg-badge', { scale: 0.5, rotate: -12, duration: 0.6, ease: 'back.out(2.4)', delay: first ? 0.75 : 0 })
+        gsap.from('.vbg-badge', { scale: 0.5, rotate: -12, duration: 0.6, ease: 'back.out(2.4)', delay })
       })
       return () => mm.revert()
     },
@@ -282,7 +285,7 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
           <section className="result-card assoc" aria-labelledby="assoc-title">
             <h2 id="assoc-title"><TriangleAlert size={18} aria-hidden="true" /> {t('Avvisi sui dati')}</h2>
             <ul>
-              {notices.map((n) => <li key={`${n.kind}-${n.ai}`}>{n.message}</li>)}
+              {notices.map((n) => <li key={`${n.code}|${n.message}`}>{n.message}</li>)}
             </ul>
             {missing.length > 0 && !scan.assoc && (
               <div className="assoc-ask">
@@ -315,8 +318,8 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
                 {vbg.licensee.gln && <><dt>{t('GLN')}</dt><dd className="mono">{vbg.licensee.gln}</dd></>}
                 {vbg.licensee.mo && <><dt>{t('Licenza')}</dt><dd>{vbg.licensee.mo}</dd></>}
               </dl>
-              {vbg.licensee.website && (
-                <a href={vbg.licensee.website} target="_blank" rel="noreferrer">{hostOf(vbg.licensee.website)} <ArrowUpRight size={15} /></a>
+              {website && (
+                <a href={website} target="_blank" rel="noreferrer">{hostOf(website)} <ArrowUpRight size={15} /></a>
               )}
             </div>
           </div>
@@ -552,6 +555,8 @@ function sameUrl(raw: string, href: string) {
 function ReadUrl({ url }: { url: string }) {
   const [copied, setCopied] = useState(false)
   const match = url.match(/^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/is)
+  // Con la regex sopra i tre gruppi esistono sempre quando c'è una corrispondenza.
+  const [, scheme = '', authority = '', rest = ''] = match ?? []
   let parsedHost: string | undefined
   try {
     parsedHost = new URL(url).hostname
@@ -561,7 +566,6 @@ function ReadUrl({ url }: { url: string }) {
 
   let body: React.ReactNode = url
   if (match) {
-    const [, scheme, authority, rest] = match
     const at = authority.lastIndexOf('@')
     const userinfo = at >= 0 ? authority.slice(0, at + 1) : ''
     const host = at >= 0 ? authority.slice(at + 1) : authority
@@ -575,7 +579,7 @@ function ReadUrl({ url }: { url: string }) {
     )
   }
   // Caratteri internazionali: il browser apre in realtà il dominio in forma "xn--".
-  const rawHost = match?.[2].split('@').pop()?.split(':')[0].toLowerCase()
+  const rawHost = match ? authority.split('@').pop()?.split(':')[0]?.toLowerCase() : undefined
   const differs = parsedHost && rawHost && parsedHost !== rawHost
 
   async function copy() {

@@ -31,6 +31,11 @@ export function checkWebRisk(url: string): Promise<WebRiskResult> {
   })
     .then(async (res) => (res.ok ? ((await res.json()) as WebRiskResult) : { checked: false, threats: [] }))
     .catch(() => ({ checked: false, threats: [] }))
+    .then((result) => {
+      // Un controllo non riuscito (rete, limite di richieste, servizio fuori uso) non resta in cache: si riprova alla prossima lettura.
+      if (!result.checked) cache.delete(url)
+      return result
+    })
   cache.set(url, request)
   return request
 }

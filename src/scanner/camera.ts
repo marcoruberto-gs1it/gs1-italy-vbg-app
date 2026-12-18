@@ -14,6 +14,9 @@ const IDLE_RELEASE_MS = 90_000
 let stream: MediaStream | null = null
 let pending: Promise<MediaStream> | null = null
 let idleTimer: number | undefined
+// Lo scanner vuole la fotocamera. Diventa falso alla chiusura: un'apertura ancora in corso (permesso, avvio
+// a freddo) che finisce dopo non deve lasciare la fotocamera accesa.
+let wanted = false
 // Fotocamera scelta dall'utente, anche quando il browser non può salvarla.
 let chosen: string | undefined
 
@@ -142,6 +145,7 @@ export function preferCamera(deviceId: string) {
 
 /** Restituisce lo stream della fotocamera, aprendolo solo se non ce n'è già uno attivo. */
 export async function acquireCamera(): Promise<MediaStream> {
+  wanted = true
   window.clearTimeout(idleTimer)
   if (isLive(stream)) {
     stream.getVideoTracks().forEach((t) => (t.enabled = true))
@@ -151,6 +155,11 @@ export async function acquireCamera(): Promise<MediaStream> {
     .then((opened) => {
       stream = opened
       remember(opened)
+      // Scanner chiuso durante l'apertura: si spegne subito (e si rilascia se l'app è in background).
+      if (!wanted) {
+        if (document.hidden) releaseCamera()
+        else parkCamera()
+      }
       return opened
     })
     .finally(() => {
@@ -161,6 +170,7 @@ export async function acquireCamera(): Promise<MediaStream> {
 
 /** Scanner chiuso: spegne il flusso subito e rilascia la fotocamera se non viene riaperta a breve. */
 export function parkCamera() {
+  wanted = false
   if (!stream) return
   stream.getVideoTracks().forEach((t) => (t.enabled = false))
   window.clearTimeout(idleTimer)
@@ -168,6 +178,7 @@ export function parkCamera() {
 }
 
 export function releaseCamera() {
+  wanted = false
   window.clearTimeout(idleTimer)
   stream?.getTracks().forEach((t) => t.stop())
   stream = null

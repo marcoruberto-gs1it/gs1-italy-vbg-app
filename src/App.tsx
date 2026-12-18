@@ -9,17 +9,19 @@ import { HistoryList, ManualForm, Sheet } from './components/Common'
 import { Home } from './components/Home'
 import { PrivacyContent } from './components/Privacy'
 import { IllPhone } from './components/Illustrations'
-import { InfoContent, infoTitles } from './components/InfoSheets'
+import { InfoContent } from './components/InfoSheets'
+import { infoTitles } from './components/infoTitles'
 import { Result } from './components/Result'
 import { Scanner } from './components/Scanner'
 import { alreadyRead, awaitsAnswer, barcodesOf, combineMany, combineScans, isLabel, needsVerification, withDisplayFormat, type Scan } from './components/scan'
 import { packSymbol } from './components/symbolData'
-import { interpretScan, loadToolkit } from './gs1/interpret'
+import { interpretScan, preloadInterpreter } from './gs1/interpret'
 import { canCoexist, checkSyntax, loadSyntaxEngine } from './gs1/syntax'
 import { verifyKey } from './gs1/vbg'
 import { checkWebRisk } from './gs1/webRisk'
 import { decodeImage } from './scanner/decodeImage'
 import { formatName } from './scanner/formats'
+import { HISTORY_SIZE, readHistory, saveHistory } from './lib/history'
 import { alreadyReloaded, loadVersion, useUpdateAvailable } from './lib/update'
 import type { Hit } from './scanner/types'
 import type { CameraError } from './scanner/useScanner'
@@ -27,17 +29,8 @@ import { t, useLang } from './i18n'
 
 type SheetState = { type: 'manual' } | { type: 'info'; topic: InfoTopic } | { type: 'privacy' } | null
 
-const HISTORY_KEY = 'vbg-history-v2'
 const LOCK_MS = 560
 const PERSISTENT_ISSUES: CameraError[] = ['denied', 'insecure', 'unsupported', 'notfound']
-
-function readHistory(): Scan[] {
-  try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]') as Scan[]
-  } catch {
-    return []
-  }
-}
 
 function initialIssue(): CameraError | null {
   if (!window.isSecureContext) return 'insecure'
@@ -83,18 +76,14 @@ export default function App() {
   // Lingua corrente: al cambio si ridisegna tutta l'interfaccia (i testi si calcolano a ogni rendering).
   const lang = useLang()
 
+  // Si scarica subito tutto ciò che serve a leggere un codice, così la lettura regge anche una rete che cade.
+  // Un caricamento fallito non resta in memoria: si riprova alla lettura successiva.
   useEffect(() => {
-    void loadToolkit()
+    void preloadInterpreter().catch(() => {})
     void loadSyntaxEngine().catch(() => {})
   }, [])
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 30)))
-    } catch {
-      /* archiviazione non disponibile */
-    }
-  }, [history])
+  useEffect(() => saveHistory(history), [history])
 
   // Scheda di un codice letto: lo scanner si chiude (la fotocamera si spegne) e si riapre solo su richiesta.
   const leaveScanner = useCallback(() => {
@@ -116,17 +105,16 @@ export default function App() {
   }, [])
 
   // Etichette logistiche: si aspetta la chiusura del risultato, perché l'utente può aggiungere altri barcode.
-  const open = (item: Scan) => (awaitsAnswer(item) || isLabel(item)) && !closedEvents.current.has(item.id)
-  const ready = (item: Scan) => isSettled(item) && !open(item)
+  const isOpen = useCallback((item: Scan) => (awaitsAnswer(item) || isLabel(item)) && !closedEvents.current.has(item.id), [])
 
   useEffect(() => {
     historyRef.current = history
     for (const id of [...pendingEvents.current.keys()]) {
       const item = history.find((h) => h.id === id)
       if (!item) pendingEvents.current.delete(id)
-      else if (ready(item)) dispatch(id)
+      else if (isSettled(item) && !isOpen(item)) dispatch(id)
     }
-  }, [history, dispatch])
+  }, [history, dispatch, isOpen])
 
   /** L'utente ha lasciato la scansione: si invia appena i controlli sono arrivati, senza più aspettare la risposta. */
   const closeEvent = useCallback(
@@ -208,7 +196,11 @@ export default function App() {
       setHistory((list) => list.map((item) => (item.id === target.id ? { ...item, vbg } : item)))
     }
     if (!refresh) apply(undefined)
-    void verifyKey(primary.ai, primary.value).then(apply)
+    void verifyKey(primary.ai, primary.value).then((vbg) => {
+      // Rilettura (es. nella nuova lingua) non riuscita: restano i dati già mostrati, invece di un errore.
+      if (refresh && vbg.state === 'error') return
+      apply(vbg)
+    })
   }, [])
 
   // Controllo con la GS1 Barcode Syntax Engine: come la verifica VbG, arriva dopo l'esito.
@@ -287,18 +279,18 @@ export default function App() {
         // (salvo che si aspetti la risposta dell'utente sull'altro barcode).
         window.setTimeout(() => {
           const item = historyRef.current.find((h) => h.id === result.id)
-          if (pendingEvents.current.has(result.id) && item && !open(item)) dispatch(result.id)
+          if (pendingEvents.current.has(result.id) && item && !isOpen(item)) dispatch(result.id)
         }, 12_000)
       }
       setOrigin(center ?? { x: window.innerWidth / 2, y: window.innerHeight * 0.4 })
       leaveScanner()
       setScan(result)
-      setHistory((list) => [result, ...list.filter((item) => item.raw !== result.raw)].slice(0, 30))
+      setHistory((list) => [result, ...list.filter((item) => item.raw !== result.raw)].slice(0, HISTORY_SIZE))
       verify(result)
       lint(result)
       guard(result)
     },
-    [verify, lint, guard, dispatch, leaveScanner],
+    [verify, lint, guard, dispatch, leaveScanner, isOpen],
   )
 
   // Ogni lettura passa da qui: se si sta leggendo l'altro barcode di un articolo, i dati si uniscono.
@@ -309,13 +301,18 @@ export default function App() {
       // Lo scanner ha riletto un barcode già letto (l'etichetta è ancora inquadrata): si continua a cercare.
       if (alreadyRead(base, scanned)) {
         setNotice(t('Barcode già letto: inquadra un altro barcode dell’etichetta'))
+        // Si torna a ignorarlo finché resta inquadrato, altrimenti verrebbe riletto a ogni fotogramma.
+        setSkip(barcodesOf(base).map((b) => b.raw))
         return
       }
       companionRef.current = null
       setCompanion(null)
-      void attach(base, scanned).then((handled) => {
-        if (!handled) present(scanned, center, source)
-      })
+      // Unione non riuscita (es. modulo non scaricato): il barcode letto si mostra come nuova scansione.
+      void attach(base, scanned)
+        .catch(() => false)
+        .then((handled) => {
+          if (!handled) present(scanned, center, source)
+        })
     },
     [attach, present],
   )
@@ -354,23 +351,29 @@ export default function App() {
     // (es. l'EAN di un prodotto vicino) si aggiungono solo se compatibili con l'etichetta.
     const labelFirst = (s: Scan) => (s.format === 'GS1-128' ? 0 : 1)
     const gs1 = scans.filter((s) => s.kind === 'gs1').sort((a, b) => labelFirst(a) - labelFirst(b))
-    const joined = gs1.length > 1 ? await combineMany(gs1, canCoexist) : null
-    if (!joined) return gs1[0] ?? scans[0]
+    const [head] = gs1
+    const fallback = head ?? scans[0]
+    if (!fallback) throw new Error('readHits: nessun barcode da leggere')
+    const joined = head && gs1.length > 1 ? await combineMany(gs1, canCoexist) : null
+    if (!head || !joined) return fallback
     if (joined.skipped) setNotice(t('{n} barcode di altri articoli non considerati', { n: joined.skipped }))
-    const fresh = await interpretScan(joined.data, gs1[0].format)
-    return { ...fresh, format: gs1[0].format, barcodes: joined.barcodes }
+    const fresh = await interpretScan(joined.data, head.format)
+    return { ...fresh, format: head.format, barcodes: joined.barcodes }
   }, [])
 
   const onRead = useCallback(
     (hits: Hit[], center: { x: number; y: number }) => {
       setReading(true)
       const started = performance.now()
-      void readHits(hits).then((result) => {
-        window.setTimeout(() => {
+      void readHits(hits)
+        .then(async (result) => {
+          // Il mirino resta agganciato almeno LOCK_MS: l'esito non appare prima che si veda la lettura.
+          await new Promise((resolve) => window.setTimeout(resolve, Math.max(0, LOCK_MS - (performance.now() - started))))
           show(result, center, 'camera')
-          setReading(false)
-        }, Math.max(0, LOCK_MS - (performance.now() - started)))
-      })
+        })
+        // Lettura non riuscita (es. offline con un modulo non ancora scaricato): lo scanner riprende a leggere.
+        .catch(() => setNotice(t('Non è stato possibile leggere il codice: riprova.')))
+        .finally(() => setReading(false))
     },
     [show, readHits],
   )
@@ -425,21 +428,40 @@ export default function App() {
     closeScanner()
   }
 
-  async function readManual(value: string) {
-    const result = await interpretScan(value, 'Manuale')
-    setSheet(null)
-    show(result, undefined, 'manual')
+  /** source null: lettura che non è una scansione dell'utente (il codice di esempio), esclusa dalle statistiche. */
+  async function readManual(value: string, source: ScanSource | null = 'manual') {
+    try {
+      const result = await interpretScan(value, 'Manuale')
+      setSheet(null)
+      show(result, undefined, source ?? undefined)
+    } catch {
+      setNotice(t('Non è stato possibile leggere il codice: riprova.'))
+    }
   }
 
   async function readFile(file: File | undefined) {
     if (!file) return
-    const hits = await decodeImage(file)
-    if (!hits.length) {
-      setNotice(t('Nessun codice trovato nella foto'))
-      return
+    // Lo scanner, se aperto, si ferma: una lettura della fotocamera non deve sovrapporsi a quella della foto.
+    setReading(true)
+    try {
+      const hits = await decodeImage(file)
+      if (!hits.length) {
+        setNotice(t('Nessun codice trovato nella foto'))
+        return
+      }
+      // Come con la fotocamera: più barcode solo da un'etichetta con GS1-128, altrimenti il primo.
+      show(await readHits(hits.some((h) => h.symbologyIdentifier === ']C1') ? hits : hits.slice(0, 1)), undefined, 'image')
+    } catch {
+      setNotice(t('Non è stato possibile leggere la foto: controlla la connessione o prova con un’altra foto.'))
+    } finally {
+      setReading(false)
     }
-    // Come con la fotocamera: più barcode solo da un'etichetta con GS1-128, altrimenti il primo.
-    show(await readHits(hits.some((h) => h.symbologyIdentifier === ']C1') ? hits : hits.slice(0, 1)), undefined, 'image')
+  }
+
+  // Le statistiche in sospeso partono prima di svuotare: dopo, le scansioni non ci sarebbero più.
+  function clearHistory() {
+    for (const id of [...pendingEvents.current.keys()]) dispatch(id)
+    setHistory([])
   }
 
   function openFromHistory(stored: Scan) {
@@ -452,11 +474,56 @@ export default function App() {
   }
 
   // Versione più nuova pubblicata: se l'app è ferma sulla home si ricarica da sola, altrimenti lo propone.
+  // Mai durante una lettura o con un pannello aperto (es. un codice che si sta scrivendo).
   const update = useUpdateAvailable()
-  const idle = tab === 'home' && !scan && !scannerOpen
+  const idle = tab === 'home' && !scan && !scannerOpen && !sheet && !drawer && !reading
   useEffect(() => {
     if (update && idle) loadVersion(update, true)
   }, [update, idle])
+
+  /*
+   * Tasto Indietro (Android, gesto, browser): chiude ciò che è in primo piano invece di uscire dall'app.
+   * Finché qualcosa è aperto c'è una sola voce in più nella cronologia del browser; quando tutto si chiude
+   * dall'interfaccia, quella voce si toglie (e il popstate che ne segue si ignora).
+   */
+  const layers = Number(scannerOpen) + Number(Boolean(scan)) + Number(drawer) + Number(Boolean(sheet))
+  const closeTop = useRef(() => {})
+  useEffect(() => {
+    closeTop.current = () => {
+      if (sheet) setSheet(null)
+      else if (drawer) setDrawer(false)
+      else if (scan) closeResult()
+      else if (scannerOpen) closeScanner()
+    }
+  })
+  const backEntry = useRef({ pushed: false, ignore: 0 })
+  // A ogni rendering, senza dipendenze: dopo un Indietro che lascia aperto qualcosa sotto (es. il risultato
+  // sotto lo scanner) la voce si rimette anche se il numero di livelli non cambia.
+  useEffect(() => {
+    const entry = backEntry.current
+    if (layers > 0 && !entry.pushed) {
+      window.history.pushState({ vbgLayer: true }, '')
+      entry.pushed = true
+    } else if (layers === 0 && entry.pushed) {
+      entry.pushed = false
+      entry.ignore += 1
+      window.history.back()
+    }
+  })
+  useEffect(() => {
+    const onPop = () => {
+      const entry = backEntry.current
+      if (entry.ignore > 0) {
+        entry.ignore -= 1
+        return
+      }
+      if (!entry.pushed) return
+      entry.pushed = false
+      closeTop.current()
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   return (
     <div className="shell">
@@ -476,7 +543,7 @@ export default function App() {
             <div className="page-head">
               <h1>{t('Scansioni recenti')}</h1>
               {history.length > 0 && (
-                <button className="text-btn" type="button" onClick={() => setHistory([])}>
+                <button className="text-btn" type="button" onClick={clearHistory}>
                   <Trash2 size={16} /> {t('Svuota')}
                 </button>
               )}
@@ -525,7 +592,7 @@ export default function App() {
 
       {sheet?.type === 'manual' && (
         <Sheet title={t('Inserisci un codice')} onClose={() => setSheet(null)}>
-          <ManualForm onSubmit={readManual} />
+          <ManualForm onSubmit={(value) => readManual(value)} />
         </Sheet>
       )}
       {sheet?.type === 'privacy' && (
@@ -535,7 +602,7 @@ export default function App() {
       )}
       {sheet?.type === 'info' && (
         <Sheet title={infoTitles[sheet.topic]} tall onClose={() => setSheet(null)}>
-          <InfoContent topic={sheet.topic} onTryDemo={() => void readManual('09506000134352')} />
+          <InfoContent topic={sheet.topic} onTryDemo={() => void readManual('09506000134352', null)} />
         </Sheet>
       )}
 

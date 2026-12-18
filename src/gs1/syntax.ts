@@ -7,6 +7,7 @@
 import type { ScanResult } from './interpret'
 import { lang, t } from '../i18n'
 import { missingFromEngine, valueAssociations, type AssociationNotice } from './associations'
+import { lazy } from '../lib/lazy'
 
 export type SyntaxCheck = {
   ok: boolean
@@ -23,16 +24,13 @@ export type SyntaxCheck = {
 
 type Encoder = InstanceType<typeof import('../vendor/gs1/syntax-engine/gs1encoder.mjs').GS1encoder>
 
-let enginePromise: Promise<Encoder> | null = null
-
-export function loadSyntaxEngine() {
-  enginePromise ??= import('../vendor/gs1/syntax-engine/gs1encoder.mjs').then(async ({ GS1encoder }) => {
+export const loadSyntaxEngine = lazy<Encoder>(() =>
+  import('../vendor/gs1/syntax-engine/gs1encoder.mjs').then(async ({ GS1encoder }) => {
     const engine = new GS1encoder()
     await engine.init()
     return engine
-  })
-  return enginePromise
-}
+  }),
+)
 
 /** Segna un testo da tradurre senza tradurlo subito. */
 const k = (s: string) => s
@@ -56,21 +54,27 @@ const phrases: [RegExp, string][] = [
 export function translate(message: string): string {
   // In inglese il messaggio originale della GS1 Barcode Syntax Engine è già leggibile.
   if (lang() === 'en') return message
-  let m: RegExpMatchArray | null
-  if ((m = message.match(/It is invalid to pair AI \((\d+)\) with AI \((\d+)\)/i))) {
-    return t('Gli AI ({a}) e ({b}) non possono comparire nello stesso codice.', { a: m[1], b: m[2] })
+  // Nelle regex sotto i gruppi esistono sempre quando c'è una corrispondenza: i valori predefiniti servono solo ai tipi.
+  const pair = message.match(/It is invalid to pair AI \((\d+)\) with AI \((\d+)\)/i)
+  if (pair) {
+    const [, a = '', b = ''] = pair
+    return t('Gli AI ({a}) e ({b}) non possono comparire nello stesso codice.', { a, b })
   }
-  if ((m = message.match(/Required AIs for AI \((\d+)\) are not satisfied: ([\d,+ ]+)/i))) {
-    const options = m[2].split(',').map((s) => s.trim()).join(', ')
-    return t('L’AI ({ai}) richiede anche uno di questi AI, che mancano: {list}.', { ai: m[1], list: options })
+  const required = message.match(/Required AIs for AI \((\d+)\) are not satisfied: ([\dn,+ ]+)/i)
+  if (required) {
+    const [, ai = '', list = ''] = required
+    const options = list.split(',').map((s) => s.trim()).join(', ')
+    return t('L’AI ({ai}) richiede anche uno di questi AI, che mancano: {list}.', { ai, list: options })
   }
-  if ((m = message.match(/^AI \((\d+)\):\s*(.*)$/i))) {
-    const phrase = phrases.find(([re]) => re.test(m![2]))
-    return phrase ? `AI (${m[1]}): ${t(phrase[1])}.` : message
+  const perAi = message.match(/^AI \((\d+)\):\s*(.*)$/i)
+  if (perAi) {
+    const [, ai = '', detail = ''] = perAi
+    const phrase = phrases.find(([re]) => re.test(detail))
+    return phrase ? `AI (${ai}): ${t(phrase[1])}.` : message
   }
   const phrase = phrases.find(([re]) => re.test(message))
   const text = phrase && t(phrase[1])
-  return text ? text[0].toUpperCase() + text.slice(1) + '.' : message
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) + '.' : message
 }
 
 type EngineInput = { ai: string } | { data: string }
@@ -94,9 +98,10 @@ function load(engine: Encoder, input: EngineInput) {
   else engine.dataStr = input.data
 }
 
+/** Forma con le parentesi: una "(" dentro un valore si scrive "\(", altrimenti sembra l'inizio di un altro AI. */
 function asAiString(scan: ScanResult) {
   const all = [...(scan.primary ? [scan.primary] : []), ...scan.fields]
-  return all.map((f) => `(${f.ai})${f.value}`).join('')
+  return all.map((f) => `(${f.ai})${f.value.replace(/\(/g, '\\(')}`).join('')
 }
 
 /** Verifica dati e (se presente) GS1 Digital Link. Restituisce null se il contenuto non è GS1. */
@@ -121,21 +126,26 @@ export async function checkSyntax(scan: ScanResult): Promise<SyntaxCheck | null>
   } catch (error) {
     const original = error instanceof Error ? error.message : String(error)
     const missing = missingFromEngine(original)
-    const failure = missing ? withoutAssociations(engine, data) : { original, markup: engine.errMarkup || undefined }
+    if (!missing) return { ok: false, message: translate(original), original, markup: engine.errMarkup || undefined }
+    const failure = withoutAssociations(engine, data)
     if (failure) return { ok: false, message: translate(failure.original), original: failure.original, markup: failure.markup }
-    notices.push(missing!)
+    notices.push(missing)
   }
   const values = Object.fromEntries([...(scan.primary ? [scan.primary] : []), ...scan.fields].map((f) => [f.ai, f.value]))
   notices.push(...valueAssociations(values))
   const extra = notices.length ? { notices } : {}
 
   // 2. La forma del GS1 Digital Link letto (solo link non compressi: quelli compressi li espande il toolkit).
-  if (scan.url && /\/(01|00|414|417|8003|8004|8006|8010|8013|8017|8018|253|255|401|402|gtin|sscc|gln)\//i.test(scan.url)) {
+  // Le associazioni tra AI sono già state controllate al punto 1 (e un AI mancante è un avviso, non un errore).
+  if (scan.url && /\/(01|00|414|415|417|8003|8004|8006|8010|8013|8017|8018|253|255|401|402|gtin|sscc|gln)\//i.test(scan.url)) {
     try {
+      engine.validateAIassociations = false
       engine.dataStr = scan.url
     } catch (error) {
       const original = error instanceof Error ? error.message : String(error)
       return { ok: false, digitalLink: true, message: t('Il link non rispetta la sintassi GS1 Digital Link: {error}', { error: translate(original) }), original, markup: engine.errMarkup || undefined, ...extra }
+    } finally {
+      engine.validateAIassociations = true
     }
   }
   return { ok: true, ...extra }
@@ -154,17 +164,38 @@ export async function canCoexist(data: string): Promise<boolean> {
   } catch {
     return true
   }
-  try {
-    engine.aiDataStr = data
-    return true
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (/invalid to pair|Multiple instances/i.test(message)) return false
-    if (!missingFromEngine(message)) return true
-    // AI mancante: l'engine si ferma prima di controllare i valori ripetuti, quindi si ricontrolla senza associazioni.
-    const failure = withoutAssociations(engine, { ai: data })
-    return !failure || !/Multiple instances/i.test(failure.original)
+  const conflict = /invalid to pair|Multiple instances/i
+  let current = data
+  // L'engine si ferma al primo errore. Un AI obbligatorio mancante o un valore non valido non dicono nulla
+  // sulla compatibilità: si ricontrolla senza associazioni o senza quell'AI, finché non resta un conflitto.
+  for (let attempt = 0; attempt < 12; attempt++) {
+    try {
+      engine.aiDataStr = current
+      return true
+    } catch (error) {
+      let message = error instanceof Error ? error.message : String(error)
+      if (conflict.test(message)) return false
+      if (missingFromEngine(message)) {
+        const failure = withoutAssociations(engine, { ai: current })
+        if (!failure) return true
+        if (conflict.test(failure.original)) return false
+        message = failure.original
+      }
+      const bad = /^AI \((\d{2,4})\)/i.exec(message)?.[1]
+      const next = bad ? withoutAi(current, bad) : current
+      if (next === current) return true
+      current = next
+    }
   }
+  return true
+}
+
+/** Dati con le parentesi senza un AI (tutte le sue occorrenze). */
+function withoutAi(data: string, ai: string) {
+  return [...data.matchAll(/\((\d{2,4})\)((?:\\\(|[^(])*)/g)]
+    .filter(([, element = '']) => element !== ai)
+    .map(([whole]) => whole)
+    .join('')
 }
 
 /** Ricontrollo senza le associazioni tra AI: null se i dati sono validi, altrimenti l'errore. */

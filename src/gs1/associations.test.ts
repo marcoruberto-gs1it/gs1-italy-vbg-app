@@ -45,7 +45,7 @@ describe('controllo con la GS1 Barcode Syntax Engine', () => {
     const result = await check(`(01)${ITEM}(3922)000299`)
     expect(result?.ok).toBe(true)
     expect(result?.notices?.map((n) => `${n.kind} ${n.ai}`)).toEqual(['missing 3922'])
-    expect(result?.notices?.[0].message).toContain('Quantità variabile (30) oppure misura (31nn)')
+    expect(result?.notices?.[0]?.message).toContain('Quantità variabile (30) oppure misura (31nn)')
   })
   it('coppie vietate, dati errati e valori ripetuti diversi restano errori', async () => {
     expect((await check(`(01)${ITEM}(422)380(426)380`))?.ok).toBe(false)
@@ -110,12 +110,12 @@ describe('barcode letti insieme (etichetta logistica)', () => {
       await scan('(00)095060001343520000'),
       await scan(`(02)${ITEM}(37)24`),
       await scan('(10)LOT7(15)271231'),
-      await scan('(01)08076802085738', 'EAN-13'), // un altro prodotto nell'inquadratura: ha (01), ma non va con (02)…
+      await scan('(01)09506000134376', 'EAN-13'), // un altro prodotto nell'inquadratura: ha (01), ma non va con (02)…
     ]
     const joined = await combineMany(label, canCoexist)
     expect(joined?.barcodes.map((b) => b.ais)).toEqual([['00'], ['02', '37'], ['10', '15']])
     expect(joined?.skipped).toBe(1)
-    const merged = await scan(joined!.data)
+    const merged = await scan(joined?.data ?? '')
     expect([merged.primary?.ai, ...merged.fields.map((f) => f.ai)]).toEqual(['00', '02', '37', '10', '15'])
   })
   it('scarta un barcode con la stessa chiave ma valore diverso', async () => {

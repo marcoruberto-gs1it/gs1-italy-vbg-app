@@ -19,7 +19,7 @@ function keys() {
   const found = new Map<string, string>()
   for (const file of sources(SRC)) {
     const code = readFileSync(file, 'utf8')
-    for (const m of code.matchAll(/(?<![\w.])[tk]\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)) found.set(m[2].replace(/\\(.)/g, '$1'), file)
+    for (const m of code.matchAll(/(?<![\w.])[tk]\(\s*(['"])((?:\\.|(?!\1).)*)\1/g)) found.set((m[2] ?? '').replace(/\\(.)/g, '$1'), file)
     if (/(?<![\w.])t\(\s*`/.test(code)) throw new Error(`${file}: t() con template literal; usa '…{nome}…' e le variabili`)
   }
   return found

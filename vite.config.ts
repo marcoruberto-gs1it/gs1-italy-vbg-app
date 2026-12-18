@@ -3,6 +3,9 @@ import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
 import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from 'vite'
 
+/** Endpoint Verified by GS1 in lettura usati dall'app (gli stessi ammessi dal Worker). */
+const VBG_PATH = /^\/api\/vbg\/(gtin|gln|sscc|grai|giai|gsrn|gdti|ginc|gsin|gcn|cpid|gmn|itip)\/$/
+
 /** Versione leggibile (es. 1.0.1), da package.json: è quella mostrata agli utenti. */
 const APP_RELEASE = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version
 /** Codice della build: serve solo a capire se online c'è una versione più nuova. */
@@ -29,12 +32,25 @@ export default defineConfig(({ mode }) => {
   // aggiungendo il token lato server. In produzione serve un backend che faccia lo stesso.
   const vbgProxy: Record<string, ProxyOptions> = {
     // Il controllo dei siti malevoli usa la chiave Google custodita dal Worker pubblicato.
-    '/api/linkcheck': { target: 'https://gs1-vbg-scan.marco-ruberto.workers.dev', changeOrigin: true },
-    // Le statistiche passano dal Worker pubblicato, che custodisce la chiave Supabase.
-    '/api/events': { target: 'https://gs1-vbg-scan.marco-ruberto.workers.dev', changeOrigin: true },
+    // L'Origin del server di sviluppo non è tra quelle ammesse dal Worker: si toglie, come farebbe un client senza browser.
+    '/api/linkcheck': {
+      target: 'https://gs1-vbg-scan.marco-ruberto.workers.dev',
+      changeOrigin: true,
+      configure: (proxy) => {
+        proxy.on('proxyReq', (req) => {
+          req.removeHeader('cookie')
+          req.removeHeader('origin')
+          req.removeHeader('referer')
+        })
+      },
+    },
+    // Le statistiche non passano dal server di sviluppo: le scansioni di prova non vanno in produzione (vedi sendEvent).
     '/api/vbg': {
       target: 'https://api.vbg.gs1it.org',
       changeOrigin: true,
+      // Come il Worker: solo POST verso gli endpoint in lettura usati dall'app. Il server di sviluppo è raggiungibile
+      // in rete locale e con `npm run tunnel`: senza questo filtro inoltrerebbe qualsiasi richiesta con il token.
+      bypass: (req) => (req.method === 'POST' && VBG_PATH.test(req.url ?? '') ? undefined : false),
       rewrite: (path) => path.replace(/^\/api\/vbg/, '/v2'),
       configure: (proxy) => {
         proxy.on('proxyReq', (req) => {

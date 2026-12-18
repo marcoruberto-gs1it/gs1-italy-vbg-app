@@ -11,6 +11,8 @@ export type ScanSource = 'camera' | 'image' | 'manual'
 
 const VBG_BASE = import.meta.env.VITE_VBG_BASE ?? '/api/vbg'
 const ENDPOINT = VBG_BASE.replace(/\/api\/vbg\/?$/, '/api/events')
+/** Chiavi GS1 che identificano una persona: il valore non entra nelle statistiche. */
+export const PERSONAL_KEYS = new Set(['8017', '8018'])
 
 /** Tutti i controlli asincroni (sintassi, VbG, siti malevoli) sono arrivati? */
 export function isSettled(scan: Scan) {
@@ -39,7 +41,10 @@ export function buildEvent(scan: Scan, source: ScanSource) {
   const v = scan.vbg
   const vbgLinkInput = scan.kind === 'gs1' ? (canVerify(scan.primary?.ai) ? v : null) : null
   const link = scan.url ? assessLink(scan.url, vbgLinkInput, scan.webRisk) : null
-  const primaryKey = scan.primary ? (scan.primary.ai === '01' ? scan.primary.value.padStart(14, '0') : scan.primary.value) : null
+  // Il GSRN (8017, 8018) identifica una persona (paziente, assistito, cliente fedeltà): non si salva, come promesso
+  // nell'informativa. Resta solo il tipo di chiave (primary_ai).
+  const personal = PERSONAL_KEYS.has(scan.primary?.ai ?? '')
+  const primaryKey = !scan.primary || personal ? null : scan.primary.ai === '01' ? scan.primary.value.padStart(14, '0') : scan.primary.value
 
   return {
     source,
@@ -84,6 +89,8 @@ export function buildEvent(scan: Scan, source: ScanSource) {
 }
 
 export function sendEvent(scan: Scan, source: ScanSource) {
+  // In sviluppo le scansioni di prova non finiscono nelle statistiche di produzione.
+  if (import.meta.env.DEV) return
   const body = JSON.stringify(buildEvent(scan, source))
   // keepalive: l'invio va a buon fine anche se l'utente chiude subito l'app.
   void fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {})
