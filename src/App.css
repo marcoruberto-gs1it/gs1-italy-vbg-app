@@ -1460,17 +1460,22 @@
   color: var(--ink);
 }
 
+/* Barra piena come l'intestazione della home: larga tutto lo schermo, pulsanti allineati alla colonna del contenuto. */
 .result-top {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: linear-gradient(var(--bg) 70%, transparent);
+  flex: none;
+  background: var(--bg);
   display: flex;
   justify-content: space-between;
   width: 100%;
-  max-width: 480px;
-  margin: 0 auto;
-  padding: calc(env(safe-area-inset-top) + 10px) var(--gutter) 8px;
+  padding: calc(env(safe-area-inset-top) + 10px) max(var(--gutter), calc((100% - 480px) / 2 + var(--gutter))) 10px;
+  transition: box-shadow 200ms ease;
+}
+
+.result-top.is-raised {
+  box-shadow: 0 8px 20px -14px rgba(0, 44, 108, 0.35);
 }
 
 .result-tools {

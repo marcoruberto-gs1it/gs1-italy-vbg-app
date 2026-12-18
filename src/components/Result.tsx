@@ -43,6 +43,8 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
   const scope = useRef<HTMLElement>(null)
   const mounted = useRef(false)
   const [copied, setCopied] = useState(false)
+  // Barra in alto con l'ombra solo quando il contenuto le scorre sotto, come l'intestazione della home.
+  const [raised, setRaised] = useState(false)
   const primary = scan.primary
   const vbg = scan.vbg
   const verifiable = canVerify(primary?.ai)
@@ -162,8 +164,8 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
   const byBarcode = fieldsByBarcode(scan)
 
   return (
-    <section className="result" ref={scope} aria-label={t('Esito della scansione')}>
-      <header className="result-top">
+    <section className="result" ref={scope} aria-label={t('Esito della scansione')} onScroll={(e) => setRaised(e.currentTarget.scrollTop > 4)}>
+      <header className={`result-top ${raised ? 'is-raised' : ''}`}>
         <button className="icon-btn" type="button" onClick={onClose} aria-label={t('Chiudi e torna alla home')}>
           <X size={20} />
         </button>
