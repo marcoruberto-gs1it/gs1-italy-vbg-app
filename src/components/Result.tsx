@@ -2,7 +2,7 @@ import { createElement, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
-import { ArrowUpRight, BadgeCheck, FileText, Check, CircleSlash, Copy, ImageOff, Keyboard, Link2, LoaderCircle, Maximize2, Minus, RotateCcw, ScanBarcode, Share2, ShieldAlert, ShieldCheck, TriangleAlert, X } from 'lucide-react'
+import { ArrowUpRight, BadgeCheck, ChevronRight, FileText, Check, CircleSlash, Copy, ImageOff, Keyboard, Link2, LoaderCircle, Maximize2, Minus, RotateCcw, ScanBarcode, ServerCog, Share2, ShieldAlert, ShieldCheck, TriangleAlert, X } from 'lucide-react'
 import { assessLink, registrableDomain, type LinkCheck } from '../gs1/linkSafety'
 import { canVerify, type Verification } from '../gs1/vbg'
 import type { WebRiskResult } from '../gs1/webRisk'
@@ -31,6 +31,8 @@ type Props = {
   onCompanion: () => void
   /** L'utente indica che sull'articolo non c'è un altro barcode. */
   onDecline: () => void
+  /** Verifica il resolver che risponde al GS1 Digital Link del codice. */
+  onResolver: (url: string) => void
 }
 
 const hostOf = (href: string) => {
@@ -41,7 +43,7 @@ const hostOf = (href: string) => {
   }
 }
 
-export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onCompanion, onDecline }: Props) {
+export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onCompanion, onDecline, onResolver }: Props) {
   const scope = useRef<HTMLElement>(null)
   const mounted = useRef(false)
   const [copied, setCopied] = useState(false)
@@ -280,6 +282,18 @@ export function Result({ scan, origin, onClose, onRescan, onRetry, onNotice, onC
 
         {/* Il link del QR Code va valutato prima di aprirlo: è quello che l'utente sta per aprire. */}
         {scan.url && <LinkCard url={scan.url} webRisk={scan.webRisk} raw={scan.raw.trim()} manual={scan.format === 'Manuale'} gs1={scan.kind === 'gs1'} vbg={scan.kind === 'gs1' ? (verifiable ? vbg : null) : null} safeUrl={scan.digitalLink} />}
+
+        {/* GS1 Digital Link: il servizio che risponde al link (resolver) si può verificare con i controlli GS1. */}
+        {scan.kind === 'gs1' && scan.url && (
+          <button className="result-card report-card resolver-card" type="button" onClick={() => scan.url && onResolver(scan.url)}>
+            <span className="report-icon"><ServerCog size={22} /></span>
+            <span>
+              <strong>{t('Verifica il resolver')}</strong>
+              <small>{t('Controlli GS1 sul servizio che risponde a {host}', { host: hostOf(scan.url) })}</small>
+            </span>
+            <ChevronRight size={20} />
+          </button>
+        )}
 
         {notices.length > 0 && (
           <section className="result-card assoc" aria-labelledby="assoc-title">

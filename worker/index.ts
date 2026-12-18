@@ -5,7 +5,8 @@
  * aggiungendo il token, che resta un secret di Cloudflare (`wrangler secret put VBG_API_TOKEN`).
  */
 
-import { ALLOWED_ORIGINS, PERSONAL_KEYS, isJson, limitKey, originAllowed, readBody, vbgBody } from './guards'
+import { ALLOWED_ORIGINS, PERSONAL_KEYS, isJson, limitKey, originAllowed, readBody, resolverTarget, vbgBody } from './guards'
+import { checkResolver } from './probe'
 
 type Env = {
   VBG_API_TOKEN: string
@@ -18,6 +19,8 @@ type Env = {
   VBG_LIMITER: RateLimit
   LINK_LIMITER: RateLimit
   EVENTS_LIMITER: RateLimit
+  /** Verifiche dei resolver: ognuna fa decine di richieste al resolver, quindi poche al minuto. */
+  RESOLVER_LIMITER: RateLimit
 }
 
 const UPSTREAM = 'https://api.vbg.gs1it.org/v2'
@@ -93,6 +96,28 @@ async function linkCheck(request: Request, env: Env, ctx: ExecutionContext): Pro
   const result = { checked: true, threats: data.threat?.threatTypes ?? [] }
   ctx.waitUntil(caches.default.put(cacheKey, new Response(JSON.stringify(result), { headers: { 'Cache-Control': 'max-age=3600' } })))
   return reply(result)
+}
+
+/*
+ * POST /api/resolvercheck {"url": "<GS1 Digital Link>"} → {"url": "...", "results": [...]}
+ * Controlli della GS1 Resolver Test Suite sul resolver del link (vedi resolver.ts e probe.ts).
+ */
+async function resolverCheck(request: Request, env: Env): Promise<Response> {
+  const cors = corsHeaders(request)
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
+  if (request.method !== 'POST') return json(request, 405, 'Method not allowed')
+  const refused = await admit(request, env.RESOLVER_LIMITER)
+  if (refused) return refused
+
+  const text = await readBody(request)
+  if (text === null) return json(request, 413, 'Richiesta troppo grande')
+  const target = resolverTarget(text)
+  if (!target) return json(request, 400, 'Serve un GS1 Digital Link https:// su un dominio pubblico')
+
+  const results = await checkResolver(target)
+  return new Response(JSON.stringify({ url: target, results }), {
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors },
+  })
 }
 
 /*
@@ -191,6 +216,7 @@ export default {
     const url = new URL(request.url)
     if (url.pathname === '/api/linkcheck') return linkCheck(request, env, ctx)
     if (url.pathname === '/api/events') return events(request, env, ctx)
+    if (url.pathname === '/api/resolvercheck') return resolverCheck(request, env)
     const match = url.pathname.match(/^\/api\/vbg\/([a-z]+)\/$/)
     if (!match) return url.pathname.startsWith('/api/') ? json(request, 404, 'Not found') : Response.redirect(APP_URL, 301)
 

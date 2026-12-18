@@ -116,6 +116,24 @@ Terminologia: un codice QR con dati GS1 è sempre chiamato "QR Code Standard GS1
 
 Nessun link si apre automaticamente dopo una scansione.
 
+## Verifica del resolver (GS1 Resolver Test Suite)
+
+La sezione "Verifica un resolver" (menu laterale, oppure la card "Verifica il resolver" nel risultato di un GS1 Digital Link) controlla se il servizio che risponde al link è un resolver conforme allo standard GS1-Conformant resolver. I controlli sono quelli della [GS1 Resolver Test Suite](https://github.com/gs1/GS1DL-resolver-testsuite) (Apache 2.0), con gli stessi nomi e lo stesso ordine.
+
+- **Controlli sul link** (`src/gs1/resolverCheck.ts`, nel browser): indirizzo web, HTTPS, sintassi GS1 Digital Link e validità con il GS1 Digital Link Toolkit (una sola chiave, cifra di controllo). Se il link non è un GS1 Digital Link valido, il resolver non viene interrogato.
+- **Controlli sul resolver** (`POST /api/resolvercheck` del Worker, al posto di `tester.php` della suite): TLS, file `/.well-known/gs1resolver` (schema GS1 e CORS), CORS e metodi, risalita ai qualificatori, errori 400 e niente errori con 200, barra finale, intestazione `Link`, parametri della query, linkset (`linkType=linkset`, `Accept: application/linkset+json`, schema, contesto JSON-LD, tipo di contenuto), tipo di link inesistente e, per ogni ancora del linkset, link predefinito, `linkType`, varianti per lingua, formato e contesto, scelta multipla (300) e tipi di link nel vocabolario GS1 (`ref.gs1.org/voc`).
+- **Codice**: `worker/resolver.ts` (port dei controlli), `worker/probe.ts` (richieste di rete), `worker/schemas.ts` (i due schemi JSON della suite), `src/components/ResolverCheck.tsx` (interfaccia). Test in `worker/resolver.test.ts` con un resolver simulato, conforme e non conforme.
+- **Esito**: "Resolver conforme" (tutti superati), "Resolver quasi conforme" (oltre il 60% dei controlli superati, avvisi esclusi, come nella suite), "Conformità parziale", "Resolver non conforme" (manca il file di descrizione o il linkset) oppure "Link non verificabile". Il filtro "Da sistemare" mostra solo avvisi ed errori; ogni controllo ha i dettagli tecnici (richiesta, risposta, `Location`).
+- **Sicurezza del Worker**: solo HTTPS sulla porta standard, nessun indirizzo IP, `localhost` o dominio di rete locale (`.local`, `.internal`, `home.arpa`…), nessuna credenziale nell'indirizzo; le stesse regole valgono per ogni reindirizzamento. Ogni verifica fa al massimo 46 richieste (limite del piano gratuito di Cloudflare: 50), 5 alla volta, 8 secondi ciascuna, leggendo al massimo 256 KB per risposta; oltre i 26 controlli sui link del linkset i successivi risultano "Non eseguito". Le richieste partono con `Origin: https://example.org` e uno User-Agent che dichiara la verifica.
+
+Differenze dalla test suite ufficiale, volute:
+
+- **Versione HTTP**: un Worker non vede la versione HTTP usata, quindi il controllo è sempre un avviso.
+- **File di descrizione senza CORS**: la suite lo legge dal browser e, senza l'intestazione `Access-Control-Allow-Origin`, lo dà per assente. Qui il controllo fallisce allo stesso modo, ma il messaggio dice che il file c'è e che manca solo il CORS.
+- **Errori della suite corretti** (commenti `Suite:` nel codice): la query viene tolta da `Location` prima del confronto, `Accept` non viene inviato quando la suite lo lascerebbe indefinito, `linkType=all` ha un secondo tentativo, i tipi di link si normalizzano solo nelle chiavi e i link con attributi identici si raggruppano per la scelta multipla.
+
+In fondo alla verifica c'è il collegamento alla [test suite ufficiale](https://ref.gs1.org/test-suites/resolver/) con lo stesso link.
+
 ## Statistiche sulle scansioni (Supabase)
 
 Ogni scansione completata (fotocamera, foto o inserimento manuale) invia un evento al Worker (`POST /api/events`), che aggiunge paese e regione dedotti da Cloudflare e lo salva nella tabella `scan_events` del progetto Supabase `bpgdftmvduzahbczxiik` (regione UE, Francoforte).
@@ -148,10 +166,10 @@ A ogni push su `main` il workflow `.github/workflows/pages.yml` compila l'app e 
 
 ## Worker Cloudflare (API)
 
-`worker/index.ts` espone solo le API (`/api/vbg/<chiave>/`, `/api/linkcheck`, `/api/events`); l'app è su GitHub Pages. Aggiunge il token, che è un secret di Cloudflare, e accetta un solo codice per richiesta, solo in POST e solo sugli endpoint di lettura dell'app. La configurazione è in `wrangler.jsonc`; i controlli sulle richieste sono in `worker/guards.ts` (con i test).
+`worker/index.ts` espone solo le API (`/api/vbg/<chiave>/`, `/api/linkcheck`, `/api/resolvercheck`, `/api/events`); l'app è su GitHub Pages. Aggiunge il token, che è un secret di Cloudflare, e accetta un solo codice per richiesta, solo in POST e solo sugli endpoint di lettura dell'app. La configurazione è in `wrangler.jsonc`; i controlli sulle richieste sono in `worker/guards.ts` (con i test).
 
 - **Origine**: solo l'app su GitHub Pages (`ALLOWED_ORIGINS` in `worker/guards.ts`); le richieste devono essere JSON, quindi un altro sito non può inviarle senza il controllo CORS del browser.
-- **Limiti per IP** (per gli IPv6 conta la rete /64): verifiche VbG 30/min, controllo dei link 30/min, statistiche 60/min, ognuno con un contatore separato.
+- **Limiti per IP** (per gli IPv6 conta la rete /64): verifiche VbG 30/min, controllo dei link 30/min, verifiche del resolver 6/min (`RESOLVER_LIMITER`), statistiche 60/min, ognuno con un contatore separato.
 - **Corpo della richiesta**: al massimo 8 KB; la chiave GS1 deve rispettare il set di caratteri GS1 (massimo 90 caratteri).
 - **Dati personali**: per i GSRN (8017, 8018), che identificano persone, la chiave non viene salvata nelle statistiche.
 
@@ -161,6 +179,8 @@ npx wrangler secret put VBG_API_TOKEN     # una volta, o per sostituire il token
 npm run deploy                            # pubblica il Worker (solo API)
 npm run worker:dev                        # prova locale del Worker (secret in .dev.vars, escluso da git)
 ```
+
+In sviluppo il proxy di Vite inoltra `/api/linkcheck` e `/api/resolvercheck` al Worker pubblicato; con `WORKER_URL=http://localhost:8787` in `.env.local` li inoltra al Worker locale.
 
 ## Licenze
 

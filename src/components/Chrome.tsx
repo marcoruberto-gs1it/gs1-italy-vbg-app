@@ -3,7 +3,7 @@ import { AppVersion } from './AppVersion'
 import { LangSwitch } from './LangSwitch'
 import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
-import { ArrowUpRight, History, House, ImageUp, Info, Keyboard, Layers, Lock, Menu, ScanBarcode, ShieldCheck, X } from 'lucide-react'
+import { ArrowUpRight, History, House, ImageUp, Info, Keyboard, Layers, Lock, Menu, ScanBarcode, ServerCog, ShieldCheck, X } from 'lucide-react'
 import logo from '../assets/gs1-italy-logo.png'
 import { GS1_IT, legalLinks, serviceLinks, socialLinks } from '../lib/links'
 import { t } from '../i18n'
@@ -42,9 +42,11 @@ type DrawerActions = {
   onImage: () => void
   onTab: (tab: Tab) => void
   onInfo: (topic: InfoTopic) => void
+  /** Verifica di conformità del resolver di un GS1 Digital Link. */
+  onResolver: () => void
 }
 
-export function Drawer({ onClose, onPrivacy, onScan, onManual, onImage, onTab, onInfo }: DrawerActions) {
+export function Drawer({ onClose, onPrivacy, onScan, onManual, onImage, onTab, onInfo, onResolver }: DrawerActions) {
   const scope = useRef<HTMLDivElement>(null)
 
   useGSAP(
@@ -76,6 +78,7 @@ export function Drawer({ onClose, onPrivacy, onScan, onManual, onImage, onTab, o
         <button className="drawer-item" type="button" onClick={run(onManual)}><Keyboard size={20} /> {t('Inserisci un codice')}</button>
         <button className="drawer-item" type="button" onClick={run(onImage)}><ImageUp size={20} /> {t('Leggi da una foto')}</button>
         <button className="drawer-item" type="button" onClick={run(() => onTab('history'))}><History size={20} /> {t('Scansioni recenti')}</button>
+        <button className="drawer-item" type="button" onClick={run(onResolver)}><ServerCog size={20} /> {t('Verifica un resolver')}</button>
 
         <p className="drawer-label">{t('Informazioni')}</p>
         <button className="drawer-item" type="button" onClick={run(() => onInfo('codes'))}><Layers size={20} /> {t('Cosa puoi leggere')}</button>

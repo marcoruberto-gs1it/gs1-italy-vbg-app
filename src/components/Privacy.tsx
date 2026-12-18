@@ -75,7 +75,8 @@ export function PrivacyContent() {
           Per mostrarti a chi appartiene un codice, il numero letto (per esempio il GTIN) viene inviato al registro <strong>Verified by GS1</strong>{' '}
           di GS1 Italy. Se il codice contiene un link, il suo dominio viene confrontato con i siti registrati dal titolare del codice e
           l’indirizzo può essere controllato negli elenchi di siti pericolosi di <strong>Google Web Risk</strong>. Il numero letto e
-          l’indirizzo del link non ti identificano.
+          l’indirizzo del link non ti identificano. Se chiedi di verificare un resolver, il link viene inviato al servizio di verifica
+          dell’app su Cloudflare, che interroga al posto tuo il sito del link: il link non viene usato per le statistiche.
           <br />
           <em>Base giuridica:</em> esecuzione del servizio che richiedi (art. 6.1.b GDPR).
         </p>
@@ -209,6 +210,8 @@ function PrivacyEnglish() {
           To show you who a code belongs to, the number read (for example the GTIN) is sent to GS1 Italy’s <strong>Verified by GS1</strong>{' '}
           registry. If the code contains a link, its domain is compared with the sites registered by the code owner and the address may be
           checked against <strong>Google Web Risk</strong>’s lists of dangerous sites. The number read and the link address do not identify you.
+          If you ask to check a resolver, the link is sent to the app’s checking service on Cloudflare, which queries the link’s site on
+          your behalf: the link is not used for statistics.
           <br />
           <em>Legal basis:</em> performance of the service you request (Art. 6(1)(b) GDPR).
         </p>

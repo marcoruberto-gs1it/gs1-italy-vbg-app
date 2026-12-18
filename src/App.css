@@ -2919,6 +2919,69 @@
   from { opacity: 0; }
 }
 
+/* ───────── Verifica del resolver ───────── */
+
+.resolver-check { display: grid; gap: 16px; }
+.rc-lead { font-size: 14.5px; line-height: 1.55; font-weight: 500; color: var(--muted); }
+/* Un link è lungo: carattere più piccolo del codice a mano. */
+.rc-form input { font-size: 15px; }
+.rc-form .text-link { justify-self: center; padding: 6px 12px; font-size: 13.5px; }
+
+.rc-running { display: flex; align-items: center; gap: 14px; padding: 16px 18px; color: var(--navy); }
+.rc-running > span { display: grid; gap: 3px; }
+.rc-running strong { font-size: 15px; }
+.rc-running small { font-size: 13px; line-height: 1.45; color: var(--muted); }
+
+.rc-verdict { display: flex; align-items: flex-start; gap: 14px; padding: 18px; }
+.rc-verdict-icon {
+  flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 16px;
+  background: var(--ok-bg); color: var(--ok);
+}
+.rc-verdict.is-mostly .rc-verdict-icon,
+.rc-verdict.is-partial .rc-verdict-icon,
+.rc-verdict.is-error .rc-verdict-icon { background: var(--warn-bg); color: var(--warn); }
+.rc-verdict.is-fail .rc-verdict-icon,
+.rc-verdict.is-invalid .rc-verdict-icon { background: var(--bad-bg); color: var(--bad); }
+.rc-verdict > div { display: grid; gap: 6px; min-width: 0; }
+.rc-verdict h3 { font-size: 18px; font-weight: 800; letter-spacing: -0.01em; color: var(--navy); }
+.rc-verdict p { font-size: 14px; line-height: 1.45; }
+.rc-verdict .rc-host { font-family: var(--font-mono); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.rc-verdict ul { margin: 0; padding-left: 18px; list-style: disc; font-size: 14px; line-height: 1.45; font-weight: 600; color: var(--bad); }
+.rc-verdict .text-link { justify-self: start; padding: 4px 0; }
+.rc-counts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.rc-counts .chip { height: 26px; padding: 0 10px; font-size: 12px; }
+.rc-counts .chip:not(.ok, .warn, .bad) { background: var(--mist); color: var(--muted); }
+
+.rc-filter { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--mist); }
+.rc-filter button { flex: 1; height: 36px; border-radius: 11px; font-size: 13.5px; font-weight: 700; color: var(--muted); }
+.rc-filter button[aria-pressed='true'] { background: var(--surface); color: var(--navy); box-shadow: var(--shadow-sm); }
+
+.rc-group .section-label { margin-bottom: 8px; }
+.rc-list { margin: 0; padding: 0; list-style: none; }
+.rc-item { display: flex; gap: 12px; padding: 13px 16px; }
+.rc-item + .rc-item { border-top: 1px solid var(--line); }
+.rc-item > svg { flex: none; margin-top: 1px; }
+.rc-item.is-pass > svg { color: var(--ok); }
+.rc-item.is-warn > svg { color: var(--warn); }
+.rc-item.is-fail > svg { color: var(--bad); }
+.rc-item.is-skip > svg { color: var(--muted); }
+.rc-text { display: grid; flex: 1; gap: 3px; min-width: 0; }
+.rc-text strong { font-size: 14px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.rc-text strong.mono { font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
+.rc-text p { font-size: 13.5px; line-height: 1.45; color: var(--muted); }
+.rc-text details { margin-top: 4px; }
+.rc-text summary { width: fit-content; cursor: pointer; font-size: 12.5px; font-weight: 700; color: var(--navy); }
+.rc-text dl { display: grid; gap: 6px; margin: 8px 0 2px; padding: 10px 12px; border-radius: 12px; background: var(--bg); }
+.rc-text dl > div { display: grid; gap: 1px; }
+.rc-text dt { font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.rc-text dd { margin: 0; font-family: var(--font-mono); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+
+.rc-suite small { font-family: var(--font-mono); }
+.rc-source { padding: 0 4px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+
+/* Nel risultato: accesso alla verifica del resolver del link. */
+.resolver-card .report-icon { background: var(--peach); color: var(--orange); }
+
 @media (max-width: 360px) {
   :root { --gutter: 14px; }
   .status-copy h1 { font-size: 26px; }

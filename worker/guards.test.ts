@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_BODY, isJson, limitKey, originAllowed, readBody, vbgBody } from './guards'
+import { MAX_BODY, isJson, limitKey, originAllowed, publicHttpsUrl, readBody, resolverTarget, vbgBody } from './guards'
 
 describe('provenienza e formato', () => {
   it('ammette l’app pubblicata e i client senza browser, non gli altri siti', () => {
@@ -54,5 +54,45 @@ describe('codice da verificare', () => {
     expect(vbgBody('["abc\\u00e8"]')).toBeNull()
     expect(vbgBody(`["${'1'.repeat(91)}"]`)).toBeNull()
     expect(vbgBody('non json')).toBeNull()
+  })
+})
+
+describe('resolver da verificare', () => {
+  const body = (url: unknown) => JSON.stringify({ url })
+  it('accetta un GS1 Digital Link https su un dominio pubblico, senza frammento', () => {
+    expect(resolverTarget(body('https://id.gs1.org/01/09506000134352'))).toBe('https://id.gs1.org/01/09506000134352')
+    expect(resolverTarget(body(' https://Resolver.Example.com/01/09506000134352/10/ABC?linkType=gs1:pip#x '))).toBe(
+      'https://resolver.example.com/01/09506000134352/10/ABC?linkType=gs1:pip',
+    )
+    // Abbreviazioni deprecate (/gtin/): la suite le verifica con un avviso.
+    expect(resolverTarget(body('https://resolver.example.com/gtin/09506000134352'))).not.toBeNull()
+  })
+  it('rifiuta http, indirizzi IP, reti locali, porte, credenziali e link che non sono GS1 Digital Link', () => {
+    for (const url of [
+      'http://resolver.example.com/01/09506000134352',
+      'https://127.0.0.1/01/09506000134352',
+      'https://2130706433/01/09506000134352',
+      'https://0x7f.1/01/09506000134352',
+      'https://[::1]/01/09506000134352',
+      'https://localhost/01/09506000134352',
+      'https://printer.local/01/09506000134352',
+      'https://router.home.arpa/01/09506000134352',
+      'https://resolver.example.com:8443/01/09506000134352',
+      'https://user:pass@resolver.example.com/01/09506000134352',
+      'https://resolver.example.com/prodotti/09506000134352',
+      'https://resolver.example.com/',
+    ]) {
+      expect(resolverTarget(body(url)), url).toBeNull()
+    }
+    expect(resolverTarget(body(42))).toBeNull()
+    expect(resolverTarget(body(`https://resolver.example.com/01/${'1'.repeat(2048)}`))).toBeNull()
+    expect(resolverTarget('non json')).toBeNull()
+    expect(resolverTarget('null')).toBeNull()
+  })
+  it('vale anche per i reindirizzamenti seguiti', () => {
+    expect(publicHttpsUrl('https://resolver.example.com/.well-known/gs1resolver')).not.toBeNull()
+    expect(publicHttpsUrl('https://10.0.0.1/.well-known/gs1resolver')).toBeNull()
+    expect(publicHttpsUrl('file:///etc/passwd')).toBeNull()
+    expect(publicHttpsUrl('/relativo')).toBeNull()
   })
 })

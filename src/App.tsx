@@ -11,6 +11,7 @@ import { PrivacyContent } from './components/Privacy'
 import { IllPhone } from './components/Illustrations'
 import { InfoContent } from './components/InfoSheets'
 import { infoTitles } from './components/infoTitles'
+import { ResolverCheck } from './components/ResolverCheck'
 import { Result } from './components/Result'
 import { Scanner } from './components/Scanner'
 import { alreadyRead, awaitsAnswer, barcodesOf, combineMany, combineScans, isLabel, needsVerification, withDisplayFormat, type Scan } from './components/scan'
@@ -27,7 +28,8 @@ import type { Hit } from './scanner/types'
 import type { CameraError } from './scanner/useScanner'
 import { t, useLang } from './i18n'
 
-type SheetState = { type: 'manual' } | { type: 'info'; topic: InfoTopic } | { type: 'privacy' } | null
+/** resolver: verifica del resolver; url è il link da verificare subito (dal risultato di una scansione). */
+type SheetState = { type: 'manual' } | { type: 'info'; topic: InfoTopic } | { type: 'privacy' } | { type: 'resolver'; url?: string } | null
 
 const LOCK_MS = 560
 const PERSISTENT_ISSUES: CameraError[] = ['denied', 'insecure', 'unsupported', 'notfound']
@@ -576,7 +578,7 @@ export default function App() {
         />
       )}
 
-      {scan && <Result key={scan.id} scan={scan} origin={origin} onClose={closeResult} onRescan={() => openScanner(barcodesOf(scan).map((b) => b.raw))} onRetry={() => verify(scan)} onNotice={setNotice} onCompanion={() => readCompanion(scan)} onDecline={() => decline(scan)} />}
+      {scan && <Result key={scan.id} scan={scan} origin={origin} onClose={closeResult} onRescan={() => openScanner(barcodesOf(scan).map((b) => b.raw))} onRetry={() => verify(scan)} onNotice={setNotice} onCompanion={() => readCompanion(scan)} onDecline={() => decline(scan)} onResolver={(url) => setSheet({ type: 'resolver', url })} />}
 
       {drawer && (
         <Drawer
@@ -587,6 +589,7 @@ export default function App() {
           onImage={() => fileRef.current?.click()}
           onTab={setTab}
           onInfo={(topic) => setSheet({ type: 'info', topic })}
+          onResolver={() => setSheet({ type: 'resolver' })}
         />
       )}
 
@@ -598,6 +601,11 @@ export default function App() {
       {sheet?.type === 'privacy' && (
         <Sheet title={t('Privacy e dati')} tall onClose={() => setSheet(null)}>
           <PrivacyContent />
+        </Sheet>
+      )}
+      {sheet?.type === 'resolver' && (
+        <Sheet title={t('Verifica del resolver')} tall onClose={() => setSheet(null)}>
+          <ResolverCheck key={sheet.url ?? ''} initialUrl={sheet.url} />
         </Sheet>
       )}
       {sheet?.type === 'info' && (

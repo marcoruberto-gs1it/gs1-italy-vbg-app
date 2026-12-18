@@ -25,6 +25,21 @@ const versionFile = (): Plugin => ({
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const token = env.VBG_API_TOKEN
+  // Worker con le API (controllo dei link, verifica dei resolver): quello pubblicato, oppure uno locale
+  // avviato con `npm run worker:dev` e WORKER_URL=http://localhost:8787 in .env.local.
+  const worker = env.WORKER_URL || 'https://gs1-vbg-scan.marco-ruberto.workers.dev'
+  // L'Origin del server di sviluppo non è tra quelle ammesse dal Worker: si toglie, come farebbe un client senza browser.
+  const toWorker: ProxyOptions = {
+    target: worker,
+    changeOrigin: true,
+    configure: (proxy) => {
+      proxy.on('proxyReq', (req) => {
+        req.removeHeader('cookie')
+        req.removeHeader('origin')
+        req.removeHeader('referer')
+      })
+    },
+  }
 
   if (!token) console.warn('\n⚠️  VBG_API_TOKEN mancante in .env.local: la verifica Verified by GS1 non funzionerà.\n')
 
@@ -32,18 +47,9 @@ export default defineConfig(({ mode }) => {
   // aggiungendo il token lato server. In produzione serve un backend che faccia lo stesso.
   const vbgProxy: Record<string, ProxyOptions> = {
     // Il controllo dei siti malevoli usa la chiave Google custodita dal Worker pubblicato.
-    // L'Origin del server di sviluppo non è tra quelle ammesse dal Worker: si toglie, come farebbe un client senza browser.
-    '/api/linkcheck': {
-      target: 'https://gs1-vbg-scan.marco-ruberto.workers.dev',
-      changeOrigin: true,
-      configure: (proxy) => {
-        proxy.on('proxyReq', (req) => {
-          req.removeHeader('cookie')
-          req.removeHeader('origin')
-          req.removeHeader('referer')
-        })
-      },
-    },
+    '/api/linkcheck': toWorker,
+    // La verifica dei resolver interroga siti esterni senza seguire i reindirizzamenti: la fa il Worker.
+    '/api/resolvercheck': toWorker,
     // Le statistiche non passano dal server di sviluppo: le scansioni di prova non vanno in produzione (vedi sendEvent).
     '/api/vbg': {
       target: 'https://api.vbg.gs1it.org',
